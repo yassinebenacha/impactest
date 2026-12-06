@@ -44,3 +44,26 @@ def test_cli_flake(tmp_path, capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert "flaky" in out
+
+
+def test_to_node_id():
+    from impactest.cli import to_node_id
+    assert to_node_id("tests.test_core::test_f") == "tests/test_core.py::test_f"
+    assert to_node_id("plainname") == "plainname"
+
+
+def test_cli_git_path_uses_statuses(tmp_path, capsys):
+    import subprocess
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "__init__.py").write_text("")
+    (tmp_path / "pkg" / "core.py").write_text("def f():\n    return 1\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_core.py").write_text("from pkg import core\n")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "-c", "user.email=t@t.t", "-c", "user.name=t", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "-c", "user.email=t@t.t", "-c", "user.name=t", "commit", "-qm", "init"], cwd=tmp_path, check=True)
+    (tmp_path / "pkg" / "core.py").unlink()
+    rc = main(["select", "--root", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "file deleted" in out

@@ -18,8 +18,50 @@ def files_from_unified_diff(text: str) -> list[str]:
 
 
 def files_from_git(root: Path, base: str = "HEAD") -> list[str]:
+    return [path for _status, path in status_from_git(root, base)]
+
+
+def status_from_git(root: Path, base: str = "HEAD") -> list[tuple[str, str]]:
+    """(status, path) pairs from `git diff --name-status`.
+
+    Status is one of A (added), M (modified), D (deleted), R (renamed, reported
+    for the old path), T (type change) or C (copied).
+    """
     out = subprocess.run(
-        ["git", "diff", "--name-only", base],
+        ["git", "diff", "--name-status", base],
         cwd=root, capture_output=True, text=True, check=True,
     )
-    return [line for line in out.stdout.splitlines() if line.strip()]
+    pairs: list[tuple[str, str]] = []
+    for line in out.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        status, paths = parts[0], parts[1:]
+        code = status[0]
+        if code in ("R", "C") and len(paths) == 2:
+            pairs.append(("D", paths[0]))
+            pairs.append(("A", paths[1]))
+        else:
+            pairs.append((code, paths[0]))
+    return pairs
+
+
+_NEW_RE = re.compile(r"^new file mode", re.MULTILINE)
+_DEL_RE = re.compile(r"^deleted file mode", re.MULTILINE)
+
+
+def status_from_unified_diff(text: str) -> list[tuple[str, str]]:
+    """(status, path) pairs from a unified diff, best effort."""
+    pairs: list[tuple[str, str]] = []
+    for chunk in re.split(r"(?=^diff --git )", text, flags=re.MULTILINE):
+        m = re.search(r"^diff --git a/\S+ b/(\S+)$", chunk, re.MULTILINE)
+        if not m:
+            continue
+        path = m.group(1)
+        if _DEL_RE.search(chunk):
+            pairs.append(("D", path))
+        elif _NEW_RE.search(chunk):
+            pairs.append(("A", path))
+        else:
+            pairs.append(("M", path))
+    return pairs

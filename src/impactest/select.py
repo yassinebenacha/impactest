@@ -100,17 +100,32 @@ def list_test_files(root: Path) -> list[str]:
     return sorted(out)
 
 
-def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False) -> Selection:
+def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False,
+                 statuses: "dict[str, str] | None" = None) -> Selection:
+    """Select impacted tests.
+
+    `statuses` optionally maps path -> git status letter (A/M/D/...). Added and
+    deleted paths always widen to the full run: the graph describes the tree
+    after the change, so their pre-change edges are unknowable statically.
+    """
     root = root.resolve()
     graph = build_graph(root)
     module_to_rel = {m: p.relative_to(root).as_posix() for m, p in graph.module_to_file.items()}
     rel_to_module = {p.relative_to(root).as_posix(): m for p, m in graph.file_to_module.items()}
 
     sel = Selection()
+    statuses = statuses or {}
     changed_modules: set[str] = set()
     for raw in changed:
         rel = raw.strip().lstrip("./")
         if not rel:
+            continue
+        st = statuses.get(rel)
+        if st == "D":
+            sel.widen_to_all(f"{rel}: file deleted, pre-change dependents unknown")
+            continue
+        if st == "A" and _classify(rel) in ("code", "test", "config"):
+            sel.widen_to_all(f"{rel}: new file, no pre-change import edges")
             continue
         kind = _classify(rel)
         if kind == "config":

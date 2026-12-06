@@ -6,28 +6,33 @@ import glob
 import sys
 from pathlib import Path
 
-from .diff import files_from_git, files_from_unified_diff
+from .diff import status_from_git, status_from_unified_diff
 from .flake import load_histories, score, to_json as flake_json, to_table
 from .select import list_test_files, select_tests
 
 
 def _cmd_select(args: argparse.Namespace) -> int:
     root = Path(args.root)
+    statuses: dict[str, str] = {}
     if args.files:
         changed = args.files
     elif args.diff_file:
-        changed = files_from_unified_diff(Path(args.diff_file).read_text(encoding="utf-8"))
+        pairs = status_from_unified_diff(Path(args.diff_file).read_text(encoding="utf-8"))
+        changed = [p for _st, p in pairs]
+        statuses = {p: st for st, p in pairs}
     else:
         try:
-            changed = files_from_git(root, args.base)
+            pairs = status_from_git(root, args.base)
         except Exception as exc:
             print(f"error: could not get changed files from git: {exc}", file=sys.stderr)
             return 2
+        changed = [p for _st, p in pairs]
+        statuses = {p: st for st, p in pairs}
     if not changed:
         print("no changed files detected", file=sys.stderr)
         return 1
 
-    sel = select_tests(root, changed, ignore_noncode=args.ignore_noncode)
+    sel = select_tests(root, changed, ignore_noncode=args.ignore_noncode, statuses=statuses)
 
     if args.llm_narrow and sel.run_all and sel.unmapped and not any(
         not r.startswith("unmapped changes") for r in sel.reasons_all
@@ -82,8 +87,26 @@ def _cmd_flake(args: argparse.Namespace) -> int:
         print("error: no JUnit XML files matched", file=sys.stderr)
         return 2
     rows = score(load_histories(paths), min_runs=args.min_runs)
+    if args.quarantine:
+        nodeids = [to_node_id(r["test"]) for r in rows if r["classification"] == "flaky"]
+        for n in nodeids:
+            print(n)
+        if not nodeids:
+            print("# no flaky tests to quarantine")
+        return 0
     print(flake_json(rows) if args.json else to_table(rows))
     return 0
+
+
+def to_node_id(test_key: str) -> str:
+    """Best-effort JUnit 'classname::name' -> pytest node id."""
+    if "::" not in test_key:
+        return test_key
+    classname, name = test_key.rsplit("::", 1)
+    path = classname.replace(".", "/")
+    if not path.endswith(".py"):
+        path += ".py"
+    return f"{path}::{name}"
 
 
 def main(argv: "list[str] | None" = None) -> int:
@@ -91,6 +114,8 @@ def main(argv: "list[str] | None" = None) -> int:
         prog="impactest",
         description="Impact-based test selection and flaky-test detection for Python CI.",
     )
+    parser.add_argument("--version", action="version",
+                        version=f"%(prog)s {__import__('impactest').__version__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("select", help="select tests impacted by a change")
@@ -112,6 +137,9 @@ def main(argv: "list[str] | None" = None) -> int:
     f.add_argument("--json", action="store_true", help="emit JSON instead of a table")
     f.add_argument("--min-runs", type=int, default=2,
                    help="minimum runs before classifying (default: 2)")
+    f.add_argument("--quarantine", action="store_true",
+                   help="print pytest node ids of flaky tests, one per line, "
+                        "for use with 'pytest --deselect'")
     f.set_defaults(func=_cmd_flake)
 
     args = parser.parse_args(argv)

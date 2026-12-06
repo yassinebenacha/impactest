@@ -80,3 +80,21 @@ def test_deleted_test_file_widens_instead_of_selecting(tmp_path):
     assert sel.run_all
     assert "tests/test_gone.py" in sel.unmapped
     assert "tests/test_gone.py" not in sel.tests
+
+
+def test_deleted_status_widens_with_reason(tmp_path):
+    sel = select_tests(make_project(tmp_path), ["pkg/core.py"], statuses={"pkg/core.py": "D"})
+    assert sel.run_all
+    assert any("deleted" in r for r in sel.reasons_all)
+
+
+def test_added_status_widens_even_when_present(tmp_path):
+    sel = select_tests(make_project(tmp_path), ["pkg/core.py"], statuses={"pkg/core.py": "A"})
+    assert sel.run_all
+    assert any("new file" in r for r in sel.reasons_all)
+
+
+def test_modified_status_selects_normally(tmp_path):
+    sel = select_tests(make_project(tmp_path), ["pkg/core.py"], statuses={"pkg/core.py": "M"})
+    assert not sel.run_all
+    assert sel.test_paths == ["tests/test_api.py", "tests/test_core.py"]

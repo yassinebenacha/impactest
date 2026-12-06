@@ -53,3 +53,14 @@ def test_min_runs(tmp_path):
     p.write_text(RUN1)
     rows = score(load_histories([p]), min_runs=2)
     assert all(r["classification"] == "insufficient-data" for r in rows)
+
+
+def test_timestamp_ordering_beats_mtime(tmp_path):
+    older = tmp_path / "b_later_mtime.xml"
+    older.write_text('<testsuite timestamp="2026-01-01T10:00:00"><testcase classname="t" name="z"><failure>x</failure></testcase></testsuite>')
+    newer = tmp_path / "a_earlier_mtime.xml"
+    newer.write_text('<testsuite timestamp="2026-01-02T10:00:00"><testcase classname="t" name="z"/></testsuite>')
+    import os
+    os.utime(older, (1000000000, 1000000000))
+    hist = load_histories([newer, older])
+    assert hist["t::z"].results == ["fail", "pass"]

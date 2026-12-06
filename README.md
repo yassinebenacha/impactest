@@ -62,10 +62,12 @@ In GitHub Actions:
 1. **Static analysis first.** Changed `.py` files are mapped through the local
    import graph; every test that transitively imports a changed module runs.
 2. **Safe fallback, always.** Anything the graph cannot follow — `conftest.py`
-   or pytest config changes, data files (`*.sql`, `*.json`, ...), new or
-   deleted files, files with syntax errors or dynamic imports, unknown file
-   types — **widens** the selection to a full run. It never narrows it.
-   Documentation changes (`*.md`, `*.rst`, ...) are ignored.
+   or pytest config changes, data files (`*.sql`, `*.json`, ...), files with
+   syntax errors or dynamic imports, unknown file types — **widens** the
+   selection to a full run. Added, deleted and renamed files (from `git diff
+   --name-status`) always widen too: their pre-change edges are unknowable
+   from the post-change tree. It never narrows. Documentation changes
+   (`*.md`, `*.rst`, ...) are ignored.
 3. **The LLM is additive only.** The optional LLM assist can only *add* tests.
    It replaces the full-run fallback solely under the explicit
    `--llm-narrow` flag, and its suggestions are validated against the real
@@ -99,7 +101,10 @@ history, oldest to newest:
 ```bash
 impactest flake 'ci-reports/*.xml'
 impactest flake 'ci-reports/*.xml' --json --min-runs 5
+impactest flake 'ci-reports/*.xml' --quarantine | while read t; do echo "--deselect $t"; done
 ```
+
+`--quarantine` prints flaky tests as pytest node ids, ready for `--deselect`.
 
 Output classifies each test as `stable`, `flaky` (pass/fail transitions),
 `always-failing`, or `insufficient-data`, with a flake score
@@ -118,7 +123,6 @@ Output classifies each test as `stable`, `flaky` (pass/fail transitions),
 
 ## Roadmap
 
-- Diff status awareness (`git diff --name-status`) for finer reasons
 - Coverage-informed selection (use `coverage.py` data when available)
 - More languages (JS/TS, Go)
 - Quarantine-list generation for flaky tests
@@ -128,7 +132,7 @@ Output classifies each test as `stable`, `flaky` (pass/fail transitions),
 
 ```bash
 pip install pytest
-PYTHONPATH=src python -m pytest        # 28 tests
+PYTHONPATH=src python -m pytest        # 35 tests
 ```
 
 Multi-model review: the design and core modules were reviewed by independent
