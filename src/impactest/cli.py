@@ -99,13 +99,24 @@ def _cmd_flake(args: argparse.Namespace) -> int:
 
 
 def to_node_id(test_key: str) -> str:
-    """Best-effort JUnit 'classname::name' -> pytest node id."""
+    """Best-effort JUnit 'classname::name' -> pytest node id.
+
+    Class-based keys (tests.test_api.TestFoo::test_bar) become
+    tests/test_api.py::TestFoo::test_bar; plain function keys become
+    tests/test_api.py::test_bar. Class segments are detected by an
+    uppercase first letter, matching pytest's naming convention.
+    """
     if "::" not in test_key:
         return test_key
     classname, name = test_key.rsplit("::", 1)
-    path = classname.replace(".", "/")
-    if not path.endswith(".py"):
-        path += ".py"
+    parts = classname.split(".")
+    for i, part in enumerate(parts):
+        if part[:1].isupper():
+            module = ".".join(parts[:i])
+            cls = ".".join(parts[i:])
+            path = module.replace(".", "/") + ".py"
+            return f"{path}::{cls}::{name}"
+    path = classname.replace(".", "/") + ".py"
     return f"{path}::{name}"
 
 

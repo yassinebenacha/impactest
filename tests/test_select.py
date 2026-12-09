@@ -45,6 +45,36 @@ def test_docs_are_ignored(tmp_path):
     assert len(sel.ignored) == 2
 
 
+def test_txt_fixture_widens_instead_of_being_ignored(tmp_path):
+    # a .txt fixture is data a test may read, not documentation
+    sel = select_tests(make_project(tmp_path), ["fixtures/data.txt"])
+    assert sel.run_all
+    assert sel.ignored == []
+
+
+def make_src_layout_project(tmp_path):
+    (tmp_path / "src" / "pkg").mkdir(parents=True)
+    (tmp_path / "src" / "pkg" / "__init__.py").write_text("")
+    (tmp_path / "src" / "pkg" / "core.py").write_text("def f():\n    return 1\n")
+    (tmp_path / "src" / "pkg" / "unused.py").write_text("def g():\n    return 2\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_core.py").write_text("from pkg import core\n")
+    (tmp_path / "tests" / "test_unrelated.py").write_text("def test_ok():\n    assert True\n")
+    return tmp_path
+
+
+def test_src_layout_change_selects_dependents(tmp_path):
+    sel = select_tests(make_src_layout_project(tmp_path), ["src/pkg/core.py"])
+    assert not sel.run_all
+    assert sel.test_paths == ["tests/test_core.py"]
+
+
+def test_src_layout_leaf_change_selects_nothing(tmp_path):
+    sel = select_tests(make_src_layout_project(tmp_path), ["src/pkg/unused.py"])
+    assert not sel.run_all
+    assert sel.test_paths == []
+
+
 def test_data_change_widens_to_full_run(tmp_path):
     sel = select_tests(make_project(tmp_path), ["fixtures/data.sql"])
     assert sel.run_all

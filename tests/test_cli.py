@@ -50,6 +50,9 @@ def test_to_node_id():
     from impactest.cli import to_node_id
     assert to_node_id("tests.test_core::test_f") == "tests/test_core.py::test_f"
     assert to_node_id("plainname") == "plainname"
+    # class-based JUnit keys: the class belongs after the module path
+    assert to_node_id("tests.test_api.TestFoo::test_bar") == "tests/test_api.py::TestFoo::test_bar"
+    assert to_node_id("tests.test_api.TestFoo::test_bar[param]") == "tests/test_api.py::TestFoo::test_bar[param]"
 
 
 def test_cli_git_path_uses_statuses(tmp_path, capsys):

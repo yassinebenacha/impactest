@@ -20,10 +20,10 @@ CONFIG_NAMES = {
     "setup.cfg", "pyproject.toml", "setup.py",
 }
 CONFIG_PREFIXES = ("requirements", ".pre-commit-config")
-DOC_SUFFIXES = {".md", ".rst", ".txt", ".adoc"}
+DOC_SUFFIXES = {".md", ".rst", ".adoc"}
 NONCODE_SUFFIXES = {
     ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg",
-    ".sql", ".csv", ".html", ".css", ".js", ".ts", ".xml",
+    ".sql", ".csv", ".txt", ".html", ".css", ".js", ".ts", ".xml",
 }
 
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules"}

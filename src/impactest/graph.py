@@ -51,6 +51,10 @@ class ImportGraph:
 def module_name_for(path: Path, root: Path) -> str:
     rel = path.relative_to(root).with_suffix("")
     parts = list(rel.parts)
+    # A top-level src/ directory is the conventional source root (src layout):
+    # name modules relative to it so `import pkg.mod` in tests resolves.
+    if len(parts) > 1 and parts[0] == "src":
+        parts = parts[1:]
     if parts and parts[-1] == "__init__":
         parts = parts[:-1]
     return ".".join(parts)
