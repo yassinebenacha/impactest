@@ -42,13 +42,23 @@ def _cmd_select(args: argparse.Namespace) -> int:
             from .llm import suggest_tests
 
             extra = suggest_tests(sel.unmapped, list_test_files(root))
-            for t in extra:
-                sel.add(t, "suggested by LLM for unmapped changes (heuristic)")
-            sel.run_all = False
-            sel.reasons_all = [
-                "LLM narrow mode: unmapped changes were mapped heuristically; "
-                "the full-suite fallback was disabled by --llm-narrow"
-            ]
+            if not extra:
+                # Nothing usable came back: keep the safe fallback rather than
+                # reporting an empty selection that a JSON consumer would obey.
+                print(
+                    "warning: the model suggested no tests for the unmapped changes; "
+                    "keeping the full-run fallback",
+                    file=sys.stderr,
+                )
+            else:
+                for t in extra:
+                    sel.add(t, "suggested by LLM for unmapped changes (heuristic)")
+                sel.run_all = False
+                sel.llm_narrowed = True
+                sel.reasons_all = [
+                    "LLM narrow mode: unmapped changes were mapped heuristically; "
+                    "the full-suite fallback was disabled by --llm-narrow"
+                ]
         except Exception as exc:  # never let the LLM break the safe fallback
             print(f"warning: LLM narrow failed, keeping full-run fallback: {exc}", file=sys.stderr)
 

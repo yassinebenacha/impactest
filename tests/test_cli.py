@@ -70,3 +70,43 @@ def test_cli_git_path_uses_statuses(tmp_path, capsys):
     out = capsys.readouterr().out
     assert rc == 0
     assert "file deleted" in out
+
+
+def test_llm_narrow_keeps_fallback_when_model_suggests_nothing(tmp_path, capsys, monkeypatch):
+    import impactest.llm as llm
+    proj = make_project(tmp_path)
+    (proj / "data.json").write_text("{}")
+    monkeypatch.setattr(llm, "suggest_tests", lambda unmapped, tests: [])
+    rc = main(["select", "--root", str(proj), "--files", "data.json", "--llm-narrow", "--format", "json"])
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    assert rc == 0
+    assert data["run_all"] is True          # safe fallback kept
+    assert data["tests"] == {}
+    assert data["llm_narrowed"] is False
+    assert "suggested no tests" in captured.err
+
+
+def test_llm_narrow_disables_fallback_only_with_suggestions(tmp_path, capsys, monkeypatch):
+    import impactest.llm as llm
+    proj = make_project(tmp_path)
+    (proj / "data.json").write_text("{}")
+    monkeypatch.setattr(llm, "suggest_tests", lambda unmapped, tests: ["tests/test_core.py"])
+    rc = main(["select", "--root", str(proj), "--files", "data.json", "--llm-narrow", "--format", "json"])
+    data = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert data["run_all"] is False
+    assert data["llm_narrowed"] is True
+    assert "tests/test_core.py" in data["tests"]
+
+
+def test_option_like_base_is_rejected(tmp_path, capsys):
+    proj = make_project(tmp_path)
+    import subprocess
+    subprocess.run(["git", "init", "-q"], cwd=proj, check=True)
+    target = tmp_path / "injected.txt"
+    rc = main(["select", "--root", str(proj), f"--base=--output={target}"])
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "invalid git ref" in err
+    assert not target.exists()   # git never ran with the injected option

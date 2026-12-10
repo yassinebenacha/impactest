@@ -87,7 +87,9 @@ impactest select --llm-narrow
 ```
 
 Keys come from environment variables only. Never put them in code, config or CI
-logs. If the LLM call fails, impactest keeps the full-run fallback.
+logs. If the LLM call fails, or the model suggests nothing usable, impactest
+keeps the full-run fallback and says so on stderr; the JSON output marks the
+case where the fallback really was disabled with `"llm_narrowed": true`.
 
 Caution: `--ignore-noncode` tells impactest to *not* widen the selection for
 data/config changes it cannot map. Only use it in repos where those files are

@@ -26,7 +26,12 @@ def status_from_git(root: Path, base: str = "HEAD") -> list[tuple[str, str]]:
 
     Status is one of A (added), M (modified), D (deleted), R (renamed, reported
     for the old path), T (type change) or C (copied).
+
+    A ref that starts with "-" is rejected: git would read it as an option, so
+    `--base=--output=/tmp/x` made git write a file instead of diffing.
     """
+    if not base or base.startswith("-"):
+        raise ValueError(f"invalid git ref {base!r}: a ref cannot start with '-'")
     out = subprocess.run(
         ["git", "diff", "--name-status", base],
         cwd=root, capture_output=True, text=True, check=True,

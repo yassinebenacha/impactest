@@ -60,6 +60,7 @@ class Selection:
     reasons_all: list[str] = field(default_factory=list)
     unmapped: list[str] = field(default_factory=list)
     ignored: list[str] = field(default_factory=list)
+    llm_narrowed: bool = False  # the full-run fallback was disabled by --llm-narrow
 
     def add(self, rel: str, reason: str) -> None:
         bucket = self.tests.setdefault(rel, [])
@@ -82,6 +83,7 @@ class Selection:
             "tests": self.tests,
             "unmapped": self.unmapped,
             "ignored": self.ignored,
+            "llm_narrowed": self.llm_narrowed,
         }
 
     def to_json(self) -> str:
@@ -117,7 +119,9 @@ def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False
     statuses = statuses or {}
     changed_modules: set[str] = set()
     for raw in changed:
-        rel = raw.strip().lstrip("./")
+        rel = raw.strip()
+        if rel.startswith("./"):
+            rel = rel[2:]  # strip one leading ./, so .github/... keeps its dot
         if not rel:
             continue
         st = statuses.get(rel)

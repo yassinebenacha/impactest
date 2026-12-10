@@ -128,3 +128,14 @@ def test_modified_status_selects_normally(tmp_path):
     sel = select_tests(make_project(tmp_path), ["pkg/core.py"], statuses={"pkg/core.py": "M"})
     assert not sel.run_all
     assert sel.test_paths == ["tests/test_api.py", "tests/test_core.py"]
+
+
+def test_dotfile_paths_keep_their_dot(tmp_path):
+    sel = select_tests(make_project(tmp_path), [".github/workflows/ci.yml"])
+    assert sel.run_all
+    assert any(".github/workflows/ci.yml" in r for r in sel.reasons_all)
+
+
+def test_leading_dot_slash_is_stripped_once(tmp_path):
+    sel = select_tests(make_project(tmp_path), ["./pkg/core.py"])
+    assert sel.test_paths == ["tests/test_api.py", "tests/test_core.py"]
