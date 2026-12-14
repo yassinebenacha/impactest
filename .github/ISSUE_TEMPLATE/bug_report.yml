@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in impactest does not work as documented
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did impactest do, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: The exact command, the changed files (or a small diff), and the relevant part of your project layout.
+      placeholder: |
+        impactest select --base origin/main --explain
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: Paste the output. For selection bugs, `--format json` or `--explain` helps most.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: impactest version
+      description: Output of `impactest --version`
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version and OS
+      placeholder: Python 3.12, Ubuntu 24.04
+    validations:
+      required: true

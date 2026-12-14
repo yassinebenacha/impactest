@@ -1,5 +1,8 @@
 # impactest
 
+[![CI](https://github.com/yassinebenacha/impactest/actions/workflows/ci.yml/badge.svg)](https://github.com/yassinebenacha/impactest/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 **Run the tests your diff actually needs. Flag the tests you can't trust.**
 
 impactest is a small, dependency-free Python CLI for teams whose CI is slow and
@@ -28,11 +31,41 @@ impactest is a transparent, hackable starting point you can run anywhere.
 
 ## Install
 
+impactest is not on PyPI yet, so `pip install impactest` will not work. Install
+it from GitHub:
+
 ```bash
-pip install .          # from this repo
+pip install "git+https://github.com/yassinebenacha/impactest"
+impactest --version
+```
+
+Or from a clone of this repository:
+
+```bash
+pip install .
 # or run without installing:
 PYTHONPATH=src python -m impactest.cli --help
 ```
+
+## Try it in one minute
+
+[`examples/`](examples/) has a tiny project and a real diff that changes
+`shop/pricing.py`. From the root of this repository:
+
+```bash
+impactest select --root examples/sample_repo --diff-file examples/change.diff --explain
+```
+
+```text
+selected 2 test file(s):
+  tests/test_cart.py
+      - imports shop/pricing.py (transitively)
+  tests/test_pricing.py
+      - imports shop/pricing.py (transitively)
+```
+
+`tests/test_shipping.py` is left out because nothing it imports changed. See
+[examples/README.md](examples/README.md) for more cases.
 
 ## `select`: impact-based test selection
 
@@ -133,9 +166,12 @@ Output classifies each test as `stable`, `flaky` (pass/fail transitions),
 ## Development
 
 ```bash
-pip install pytest
-PYTHONPATH=src python -m pytest        # 35 tests
+pip install -e ".[test]"
+pytest
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the ground rules and
+[CHANGELOG.md](CHANGELOG.md) for release history.
 
 Multi-model review: the design and core modules were reviewed by independent
 LLMs; findings and what we changed are in [docs/model-review.md](docs/model-review.md).
