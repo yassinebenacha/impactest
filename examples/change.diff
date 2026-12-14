@@ -1,0 +1,14 @@
+diff --git a/shop/pricing.py b/shop/pricing.py
+index c511764..f1e7c46 100644
+--- a/shop/pricing.py
++++ b/shop/pricing.py
+@@ -2,5 +2,7 @@
+ 
+ 
+ def apply_discount(price: float, percent: float) -> float:
+-    """Return `price` reduced by `percent` percent."""
+-    return price * (1 - percent / 100)
++    """Return `price` reduced by `percent` percent, rounded to cents."""
++    if not 0 <= percent <= 100:
++        raise ValueError("percent must be between 0 and 100")
++    return round(price * (1 - percent / 100), 2)
