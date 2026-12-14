@@ -6,16 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
-
-- GitHub Actions CI that installs the package and runs the test suite on
-  Python 3.9 to 3.13.
-- `examples/`: a tiny sample project and diff to run `impactest select` end to end.
-- Contributing guide, issue templates and a pull request template.
-
 ## [0.1.0] - 2026-12-14
 
-First release. Not yet published on PyPI.
+First release. Not yet published on PyPI; install from GitHub as the README
+shows.
 
 ### Added
 
@@ -39,6 +33,11 @@ First release. Not yet published on PyPI.
   classifies each test as `stable`, `flaky`, `always-failing` or
   `insufficient-data`. `--json`, `--min-runs` and `--quarantine` (pytest node
   ids for `--deselect`) are supported.
+- `examples/`: a tiny sample project and a real diff to run `impactest select`
+  end to end.
+- GitHub Actions CI that installs the package, runs the test suite on Python
+  3.9 to 3.13 and runs the example.
+- Contributing guide, issue templates and a pull request template.
 
 ### Fixed (from the multi-model review in `docs/model-review.md`)
 
