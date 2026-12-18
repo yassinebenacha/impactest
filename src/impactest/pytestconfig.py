@@ -25,6 +25,7 @@ class PytestConfig:
     # Patterns of files pytest collects tests from; None when unknown.
     python_files: "list[str] | None" = field(default_factory=lambda: list(DEFAULT_PYTHON_FILES))
     plugins: list[str] = field(default_factory=list)  # modules loaded with -p in addopts
+    pythonpath: list[str] = field(default_factory=list)  # folders pytest puts on sys.path
     error: "str | None" = None  # why the settings could not be read
 
 
@@ -129,9 +130,19 @@ def _plugins_from_addopts(args: list[str]) -> list[str]:
     return plugins
 
 
+def _folder(entry: str) -> str:
+    """A configured folder as a posix path relative to the root ('' for the root)."""
+    entry = entry.replace("\\", "/").strip()
+    while entry.startswith("./"):
+        entry = entry[2:]
+    entry = entry.rstrip("/")
+    return "" if entry == "." else entry
+
+
 def _from_values(source: str, values: dict) -> PytestConfig:
     config = PytestConfig(source=source)
     if "python_files" in values:
         config.python_files = _as_list(values["python_files"])
     config.plugins = _plugins_from_addopts(_as_args(values.get("addopts")))
+    config.pythonpath = [_folder(p) for p in _as_list(values.get("pythonpath"))]
     return config

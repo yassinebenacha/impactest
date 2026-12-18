@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import posixpath
+import sys
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
@@ -137,39 +138,58 @@ def list_test_files(root: Path) -> list[str]:
     return sorted(out)
 
 
-def _via(rel: str, sources: list[str]) -> str:
-    """'changed', 'imports a.py (transitively)' or both, for a reason string."""
-    others = [s for s in sources if s != rel]
-    parts = ["changed"] if len(others) < len(sources) else []
+def _via(rel: str, changed: list[str], unknown: list[str]) -> str:
+    """How `rel` depends on the changed files and on files that could not be parsed."""
+    parts = []
+    if rel in changed:
+        parts.append("changed")
+    if rel in unknown:
+        parts.append("could not be parsed (its imports are unknown)")
+    others = [s for s in changed if s != rel]
     if others:
         parts.append("imports " + ", ".join(others) + " (transitively)")
+    broken = [s for s in unknown if s != rel]
+    if broken:
+        parts.append("imports " + ", ".join(broken) + ", which could not be parsed")
     return " and ".join(parts)
 
 
 def _add_impacted(sel: Selection, graph: ImportGraph, config: PytestConfig,
                   changed: set[str], module_to_rel: dict[str, str]) -> None:
-    """Select the tests that can observe a change to the `changed` modules."""
-    impacted = graph.impacted_by(changed)
-    tests = {m: r for m, r in module_to_rel.items() if is_collectable(r, config)}
+    """Select the tests that can observe a change to the `changed` modules.
 
-    def sources(mod: str) -> list[str]:
-        """Changed files `mod` depends on, itself included."""
-        found = changed & (graph.dependency_closure(mod) | {mod})
-        return sorted(module_to_rel.get(m, m) for m in found)
+    A file that could not be parsed may import anything, so it is treated as
+    affected by every change: the tests that depend on it are selected too.
+    """
+    unknown = set(graph.unparsable) - changed
+    impacted = graph.impacted_by(changed | unknown)
+    tests = {m: r for m, r in module_to_rel.items() if is_collectable(r, config)}
+    used_unknown: set[str] = set()
+
+    def sources(mod: str) -> "tuple[list[str], list[str]]":
+        """Changed and unparsable files `mod` depends on, itself included."""
+        reach = graph.dependency_closure(mod) | {mod}
+        used_unknown.update(reach & unknown)
+        return (sorted(module_to_rel.get(m, m) for m in reach & changed),
+                sorted(module_to_rel.get(m, m) for m in reach & unknown))
 
     for mod in sorted(impacted):
         rel = module_to_rel.get(mod)
         if rel is None:
             continue
         if mod in tests:
-            for src_rel in sources(mod):
-                if src_rel != rel:
-                    sel.add(rel, f"imports {src_rel} (transitively)")
+            changed_srcs, unknown_srcs = sources(mod)
+            for src_rel in changed_srcs:
+                sel.add(rel, "test file changed" if src_rel == rel
+                        else f"imports {src_rel} (transitively)")
+            for src_rel in unknown_srcs:
+                sel.add(rel, "could not be parsed, so its imports are unknown" if src_rel == rel
+                        else f"imports {src_rel}, which could not be parsed (its imports are unknown)")
         if posixpath.basename(rel) == "conftest.py":
             # A test never imports its conftest.py, but pytest gives every test
             # below the conftest's folder its fixtures and hooks.
             scope = posixpath.dirname(rel)
-            via = _via(rel, sources(mod))
+            via = _via(rel, *sources(mod))
             if not scope:
                 sel.widen_to_all(f"{rel} applies to every test and {via}")
                 continue
@@ -182,8 +202,17 @@ def _add_impacted(sel: Selection, graph: ImportGraph, config: PytestConfig,
             rel = module_to_rel.get(mod, mod)
             sel.widen_to_all(
                 f"{rel} is loaded for every test (-p {name} in {config.source}) "
-                f"and {_via(rel, sources(mod))}"
+                f"and {_via(rel, *sources(mod))}"
             )
+
+    version = "{}.{}".format(*sys.version_info[:2])
+    for mod in sorted(used_unknown, key=lambda m: module_to_rel.get(m, m)):
+        message = (f"could not parse {module_to_rel.get(mod, mod)} ({graph.unparsable[mod]}); "
+                   "the tests that depend on it are selected for every change")
+        if graph.unparsable[mod].startswith(("SyntaxError", "IndentationError", "TabError")):
+            message += (f". If the project uses syntax newer than Python {version}, "
+                        "run impactest with the project's Python")
+        sel.warnings.append(message)
 
 
 def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False,
@@ -196,7 +225,7 @@ def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False
     """
     root = root.resolve()
     config = read_pytest_config(root)
-    graph = build_graph(root)
+    graph = build_graph(root, pythonpath=config.pythonpath)
     module_to_rel = {m: p.relative_to(root).as_posix() for m, p in graph.module_to_file.items()}
     rel_to_module = {p.relative_to(root).as_posix(): m for p, m in graph.file_to_module.items()}
 
@@ -227,20 +256,16 @@ def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False
             sel.widen_to_all(f"{rel}: test configuration changed")
         elif kind == "doc":
             sel.ignored.append(rel)
-        elif kind == "test":
+        elif kind in ("code", "test"):
             mod = rel_to_module.get(rel)
             if mod is None:
-                sel.unmapped.append(rel)  # deleted or unparsable test file
+                sel.unmapped.append(rel)  # new, deleted or skipped file
+            elif mod == "":
+                # Only __init__.py at the root (or directly in src/) has no name.
+                sel.widen_to_all(f"{rel}: makes the source root a package, so it runs "
+                                 "before every module in it")
             else:
-                if is_collectable(rel, config):
-                    sel.add(rel, "test file changed")
-                changed_modules.add(mod)  # helpers still reach their importers
-        elif kind == "code":
-            mod = rel_to_module.get(rel)
-            if mod is None:
-                sel.unmapped.append(rel)  # new or deleted module
-            else:
-                changed_modules.add(mod)
+                changed_modules.add(mod)  # a changed test file selects itself
         elif kind == "noncode" and ignore_noncode:
             sel.ignored.append(rel)
         else:  # noncode without ignore flag, or unknown

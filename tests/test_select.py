@@ -252,6 +252,109 @@ def test_python_files_setting_decides_what_is_a_test(make_tree):
     assert list_test_files(root) == ["tests/check_core.py"]
 
 
+# --- edges are never dropped silently -------------------------------------
+
+def test_test_file_saved_with_a_bom_is_selected(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/core.py": "def f():\n    return 1\n",
+        "tests/test_core.py": "\ufefffrom pkg.core import f\n".encode("utf-8"),
+    })
+    sel = select_tests(root, ["pkg/core.py"])
+    assert sel.test_paths == ["tests/test_core.py"]
+    assert sel.warnings == []
+
+
+def test_unparsable_test_file_is_selected_for_any_change(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/core.py": "X = 1\n",
+        "pkg/other.py": "Y = 1\n",
+        "tests/test_new_syntax.py": "def f(:\n    pass\n",
+        "tests/test_core.py": "from pkg import core\n",
+    })
+    sel = select_tests(root, ["pkg/other.py"])
+    assert not sel.run_all
+    assert sel.test_paths == ["tests/test_new_syntax.py"]
+    assert sel.tests["tests/test_new_syntax.py"] == ["could not be parsed, so its imports are unknown"]
+    assert len(sel.warnings) == 1
+    assert "could not parse tests/test_new_syntax.py (SyntaxError" in sel.warnings[0]
+    assert "run impactest with the project's Python" in sel.warnings[0]
+
+
+def test_tests_importing_an_unparsable_module_are_selected(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/core.py": "X = 1\n",
+        "pkg/api.py": "from pkg import core\ndef route(x):\n    match x\n",  # broken here
+        "tests/test_api.py": "from pkg import api\n",
+        "tests/test_unrelated.py": "def test_ok():\n    pass\n",
+    })
+    sel = select_tests(root, ["pkg/core.py"])
+    assert sel.test_paths == ["tests/test_api.py"]
+    assert sel.tests["tests/test_api.py"] == [
+        "imports pkg/api.py, which could not be parsed (its imports are unknown)"
+    ]
+
+
+def test_unparsable_files_do_not_matter_without_a_code_change(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "tests/test_broken.py": "def f(:\n",
+    })
+    sel = select_tests(root, ["README.md"])
+    assert not sel.run_all and sel.test_paths == [] and sel.warnings == []
+
+
+def test_project_below_the_root_resolves_its_own_imports(make_tree):
+    # The audit case: examples/sample_repo imports `shop.cart`, not
+    # `examples.sample_repo.shop.cart`, and used to select nothing.
+    root = make_tree({
+        "examples/sample_repo/shop/__init__.py": "",
+        "examples/sample_repo/shop/pricing.py": "def apply_discount(p, d):\n    return p\n",
+        "examples/sample_repo/shop/cart.py": "from shop.pricing import apply_discount\n",
+        "examples/sample_repo/tests/test_cart.py": "from shop.cart import Cart\n",
+        "examples/sample_repo/tests/test_pricing.py": "from shop.pricing import apply_discount\n",
+        "examples/sample_repo/tests/test_shipping.py": "def test_ok():\n    pass\n",
+    })
+    sel = select_tests(root, ["examples/sample_repo/shop/pricing.py"])
+    assert not sel.run_all
+    assert sel.test_paths == [
+        "examples/sample_repo/tests/test_cart.py",
+        "examples/sample_repo/tests/test_pricing.py",
+    ]
+
+
+def test_pythonpath_setting_is_used(make_tree):
+    root = make_tree({
+        "pytest.ini": "[pytest]\npythonpath = backend\n",
+        "backend/app/models.py": "class User:\n    pass\n",  # namespace package
+        "tests/test_models.py": "from app.models import User\n",
+    })
+    sel = select_tests(root, ["backend/app/models.py"])
+    assert sel.test_paths == ["tests/test_models.py"]
+
+
+def test_root_init_py_widens_to_full_run(make_tree):
+    root = make_tree({
+        "__init__.py": "X = 1\n",
+        "tests/__init__.py": "",
+        "tests/test_a.py": "def test_a():\n    pass\n",
+    })
+    sel = select_tests(root, ["__init__.py"])
+    assert sel.run_all
+    assert "makes the source root a package" in sel.reasons_all[0]
+
+
+def test_changed_test_outside_tests_folder_selects_itself(make_tree):
+    root = make_tree({
+        "pytest.ini": "[pytest]\npython_files = check_*.py\n",
+        "checks/check_api.py": "def test_api():\n    pass\n",
+    })
+    sel = select_tests(root, ["checks/check_api.py"])
+    assert sel.tests == {"checks/check_api.py": ["test file changed"]}
+
+
 def test_unreadable_pytest_config_stays_permissive_and_warns(make_tree):
     root = make_tree({
         "pytest.ini": "[pytest]\npython_files = check_*.py\nthis line is not a setting\n",

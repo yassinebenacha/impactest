@@ -16,6 +16,20 @@ All notable changes to this project are documented here. The format follows
   - plugins named in `pytest_plugins` or loaded with `-p` in `addopts`;
   - parent packages: `from pkg.core import f` runs `pkg/__init__.py` first, so
     a change there now selects the tests that import `pkg.core`.
+- `select` no longer drops import edges silently:
+  - imports are resolved from the nearest folder that is not a package and
+    from pytest's `pythonpath` setting, not only from the root and `src/`.
+    Projects that import `app.models` from a `backend/` folder, or a sample
+    project below the root, used to select nothing;
+  - files saved with a UTF-8 byte-order mark or a `coding:` line are parsed
+    the way Python reads them;
+  - a file that cannot be parsed (for example newer syntax than the Python
+    running impactest) is treated as depending on everything: the tests that
+    use it are selected for every change, with a warning;
+  - a change to an `__init__.py` that makes the root a package widens to a
+    full run;
+  - two files with the same module name (`foo.py` and `foo/__init__.py`)
+    keep the edges of both.
 
 ### Changed
 

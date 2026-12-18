@@ -53,6 +53,62 @@ def test_pytest_plugins_literals_become_edges(make_tree):
     assert "computed.conftest" in g.incomplete
 
 
+def test_bom_and_coding_cookie_files_keep_their_edges(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/core.py": "X = 1\n",
+        "tests/test_bom.py": "\ufefffrom pkg import core\n".encode("utf-8"),
+        "tests/test_latin1.py": "# -*- coding: latin-1 -*-\nfrom pkg import core\nS = 'caf\xe9'\n".encode("latin-1"),
+    })
+    g = build_graph(root)
+    assert "pkg.core" in g.imports["tests.test_bom"]
+    assert "pkg.core" in g.imports["tests.test_latin1"]
+    assert g.unparsable == {}
+
+
+def test_unparsable_file_is_recorded_with_the_reason(make_tree):
+    root = make_tree({"pkg/__init__.py": "", "pkg/broken.py": "def f(:\n    pass\n"})
+    g = build_graph(root)
+    assert g.unparsable["pkg.broken"].startswith("SyntaxError")
+    assert "line 1" in g.unparsable["pkg.broken"]
+    assert "pkg" in g.imports["pkg.broken"]  # parent packages are still known
+
+
+def test_imports_resolve_from_the_nearest_non_package_folder(make_tree):
+    # pythonpath = backend style: tests import `app.models`, not `backend.app.models`
+    root = make_tree({
+        "backend/app/__init__.py": "",
+        "backend/app/models.py": "class User:\n    pass\n",
+        "backend/tests/test_models.py": "from app.models import User\n",
+        "backend/tests/helpers.py": "",
+        "backend/tests/test_helpers.py": "import helpers\n",
+    })
+    g = build_graph(root)
+    assert "backend.app.models" in g.imports["backend.tests.test_models"]
+    assert "backend.tests.helpers" in g.imports["backend.tests.test_helpers"]
+
+
+def test_pythonpath_folders_resolve_namespace_packages(make_tree):
+    # app/ has no __init__.py, so only the pythonpath setting explains `app.models`
+    files = {
+        "backend/app/models.py": "class User:\n    pass\n",
+        "tests/test_models.py": "from app.models import User\n",
+    }
+    assert "backend.app.models" not in build_graph(make_tree(files)).imports["tests.test_models"]
+    g = build_graph(make_tree(files), pythonpath=["backend"])
+    assert "backend.app.models" in g.imports["tests.test_models"]
+
+
+def test_files_sharing_a_module_name_keep_all_edges(make_tree):
+    root = make_tree({
+        "a.py": "", "b.py": "",
+        "foo.py": "import a\n",
+        "foo/__init__.py": "import b\n",
+    })
+    g = build_graph(root)
+    assert {"a", "b"} <= g.imports["foo"]
+
+
 def test_incomplete_on_syntax_error_and_dynamic_import(tmp_path):
     (tmp_path / "bad.py").write_text("def broken(:\n")
     (tmp_path / "dyn.py").write_text("import importlib\nimportlib.import_module('x')\n")
