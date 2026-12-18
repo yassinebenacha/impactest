@@ -32,6 +32,27 @@ def test_dependency_closure(tmp_path):
     assert g.dependency_closure("tests.test_c") >= {"pkg.c", "pkg.b", "pkg.a"}
 
 
+def test_modules_depend_on_their_parent_packages(tmp_path):
+    g = build_graph(make_project(tmp_path))
+    assert "pkg" in g.imports["pkg.a"]  # pkg/__init__.py runs before pkg/a.py
+    assert "pkg" in g.dependency_closure("tests.test_c")
+
+
+def test_pytest_plugins_literals_become_edges(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/fixtures.py": "",
+        "pkg/more.py": "",
+        "conftest.py": "pytest_plugins = ['pkg.fixtures', 'pkg.more']\n",
+        "other/conftest.py": "pytest_plugins = 'pkg.fixtures'\n",
+        "computed/conftest.py": "pytest_plugins = [n for n in ['pkg.more']]\n",
+    })
+    g = build_graph(root)
+    assert {"pkg.fixtures", "pkg.more"} <= g.imports["conftest"]
+    assert "pkg.fixtures" in g.imports["other.conftest"]
+    assert "computed.conftest" in g.incomplete
+
+
 def test_incomplete_on_syntax_error_and_dynamic_import(tmp_path):
     (tmp_path / "bad.py").write_text("def broken(:\n")
     (tmp_path / "dyn.py").write_text("import importlib\nimportlib.import_module('x')\n")

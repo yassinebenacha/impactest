@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `select` now follows pytest's own dependency channels, so it no longer skips
+  tests that reach a change only through them:
+  - fixtures and hooks from `conftest.py`: a change that a conftest depends on
+    selects every test in that conftest's folder, and a root `conftest.py`
+    means a full run;
+  - plugins named in `pytest_plugins` or loaded with `-p` in `addopts`;
+  - parent packages: `from pkg.core import f` runs `pkg/__init__.py` first, so
+    a change there now selects the tests that import `pkg.core`.
+
+### Changed
+
+- `select` lists only files pytest collects tests from (the `python_files`
+  setting; `test_*.py` and `*_test.py` by default). `conftest.py`,
+  `__init__.py` and helpers such as `tests/helpers.py` are no longer printed as
+  test paths, but changing them still selects the tests that use them.
+- impactest reads the pytest settings file in `--root` (`pytest.ini`,
+  `pyproject.toml`, `tox.ini` or `setup.cfg`). If it cannot read it, it warns
+  and treats every file that looks like test code as a test.
+- `--format json` output has a `warnings` list; warnings also go to stderr.
+
 ## [0.1.0] - 2026-12-14
 
 First release. Not yet published on PyPI; install from GitHub as the README

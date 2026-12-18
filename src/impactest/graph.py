@@ -47,6 +47,11 @@ class ImportGraph:
                     stack.append(d)
         return seen
 
+    def resolve(self, name: str) -> set[str]:
+        """Local modules that an absolute import of `name` loads (empty if none)."""
+        top = _longest_local(name, set(self.module_to_file))
+        return {top} if top else set()
+
 
 def module_name_for(path: Path, root: Path) -> str:
     rel = path.relative_to(root).with_suffix("")
@@ -75,6 +80,46 @@ def _longest_local(name: str, local_names: set[str]) -> str:
     return name
 
 
+def _parent_packages(path: Path, root: Path, files: set[Path]) -> list[Path]:
+    """The __init__.py files Python runs before it imports `path`, innermost first.
+
+    `from pkg.core import f` runs pkg/__init__.py before pkg/core.py, so a
+    change to the package's __init__.py can change what the importer sees.
+    """
+    found = []
+    folder = path.parent.parent if path.name == "__init__.py" else path.parent
+    while True:
+        init = folder / "__init__.py"
+        if init not in files:
+            break
+        found.append(init)
+        if folder == root:
+            break
+        folder = folder.parent
+    return found
+
+
+def _pytest_plugin_names(node: ast.AST) -> "list[str] | None":
+    """Modules named by a `pytest_plugins = ...` assignment.
+
+    Returns [] when `node` does not assign pytest_plugins, and None when it
+    does but the value is not a literal string or list of strings.
+    """
+    if isinstance(node, ast.Assign):
+        targets, value = node.targets, node.value
+    elif isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        targets, value = [node.target], node.value
+    else:
+        return []
+    if not any(isinstance(t, ast.Name) and t.id == "pytest_plugins" for t in targets):
+        return []
+    if value is None:
+        return []
+    items = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
+    names = [i.value for i in items if isinstance(i, ast.Constant) and isinstance(i.value, str)]
+    return names if len(names) == len(items) else None
+
+
 def build_graph(root: Path) -> ImportGraph:
     root = root.resolve()
     skip = {".git", "__pycache__", ".venv", "venv", "node_modules"}
@@ -84,10 +129,13 @@ def build_graph(root: Path) -> ImportGraph:
     file_to_module = {p: module_name_for(p, root) for p in files}
     module_to_file = {m: p for p, m in file_to_module.items()}
     local_names = set(module_to_file)
+    file_set = set(files)
     imports: dict[str, set[str]] = {}
     incomplete: set[str] = set()
     for path, mod in file_to_module.items():
-        deps: set[str] = set()
+        deps: set[str] = {
+            file_to_module[init] for init in _parent_packages(path, root, file_set)
+        } - {mod, ""}
         try:
             tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
         except (SyntaxError, ValueError):
@@ -109,6 +157,12 @@ def build_graph(root: Path) -> ImportGraph:
                 base = _resolve_from_import(node.module or "", node.level, pkg)
                 if base:
                     names = [base] + [f"{base}.{a.name}" for a in node.names]
+            else:
+                plugins = _pytest_plugin_names(node)
+                if plugins is None:  # computed pytest_plugins: edges unknown
+                    incomplete.add(mod)
+                else:
+                    names = plugins
             for n in names:
                 top = _longest_local(n, local_names)
                 if top and top != mod:

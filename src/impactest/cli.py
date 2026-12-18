@@ -62,6 +62,9 @@ def _cmd_select(args: argparse.Namespace) -> int:
         except Exception as exc:  # never let the LLM break the safe fallback
             print(f"warning: LLM narrow failed, keeping full-run fallback: {exc}", file=sys.stderr)
 
+    for warning in sel.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+
     if args.format == "json":
         print(sel.to_json())
     elif args.format == "pytest":

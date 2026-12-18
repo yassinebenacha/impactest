@@ -139,3 +139,127 @@ def test_dotfile_paths_keep_their_dot(tmp_path):
 def test_leading_dot_slash_is_stripped_once(tmp_path):
     sel = select_tests(make_project(tmp_path), ["./pkg/core.py"])
     assert sel.test_paths == ["tests/test_api.py", "tests/test_core.py"]
+
+
+# --- pytest's own dependency channels -------------------------------------
+
+FIXTURE_CONFTEST = (
+    "import pytest\nfrom pkg.db import connect\n\n"
+    "@pytest.fixture\ndef db():\n    return connect()\n"
+)
+
+
+def test_fixture_from_conftest_selects_tests_in_its_scope(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/db.py": "def connect():\n    return 1\n",
+        "tests/conftest.py": FIXTURE_CONFTEST,
+        "tests/test_users.py": "def test_users(db):\n    assert db == 1\n",
+    })
+    sel = select_tests(root, ["pkg/db.py"])
+    assert not sel.run_all
+    assert sel.test_paths == ["tests/test_users.py"]  # conftest.py is not a test file
+    assert sel.tests["tests/test_users.py"] == [
+        "is in the scope of tests/conftest.py, which imports pkg/db.py (transitively)"
+    ]
+
+
+def test_nested_conftest_only_reaches_its_own_folder(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/db.py": "def connect():\n    return 1\n",
+        "tests/api/conftest.py": FIXTURE_CONFTEST,
+        "tests/api/test_orders.py": "def test_orders(db):\n    pass\n",
+        "tests/web/test_pages.py": "def test_pages():\n    pass\n",
+    })
+    sel = select_tests(root, ["pkg/db.py"])
+    assert sel.test_paths == ["tests/api/test_orders.py"]
+
+
+def test_root_conftest_dependency_widens_to_full_run(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/db.py": "def connect():\n    return 1\n",
+        "conftest.py": FIXTURE_CONFTEST,
+        "tests/test_users.py": "def test_users(db):\n    pass\n",
+    })
+    sel = select_tests(root, ["pkg/db.py"])
+    assert sel.run_all
+    assert sel.reasons_all == [
+        "conftest.py applies to every test and imports pkg/db.py (transitively)"
+    ]
+
+
+def test_parent_package_init_reaches_submodule_importers(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "import os\nos.environ.setdefault('MODE', 'ok')\n",
+        "pkg/core.py": "import os\n\ndef mode():\n    return os.environ['MODE']\n",
+        "tests/test_core.py": "from pkg.core import mode\n",
+        "tests/test_other.py": "def test_other():\n    pass\n",
+    })
+    sel = select_tests(root, ["pkg/__init__.py"])
+    assert not sel.run_all
+    assert sel.test_paths == ["tests/test_core.py"]
+
+
+def test_pytest_plugins_strings_are_followed(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "pkg/testing/__init__.py": "",
+        "pkg/testing/fixtures.py": "import pytest\n\n@pytest.fixture\ndef thing():\n    return 1\n",
+        "conftest.py": "pytest_plugins = ['pkg.testing.fixtures']\n",
+        "tests/test_a.py": "def test_a(thing):\n    pass\n",
+    })
+    sel = select_tests(root, ["pkg/testing/fixtures.py"])
+    assert sel.run_all
+    assert "conftest.py applies to every test" in sel.reasons_all[0]
+
+
+def test_plugin_loaded_with_dash_p_widens(make_tree):
+    root = make_tree({
+        "pytest.ini": "[pytest]\naddopts = -ra -p pkg.plugin\n",
+        "pkg/__init__.py": "",
+        "pkg/plugin.py": "def pytest_configure(config):\n    pass\n",
+        "tests/test_a.py": "def test_a():\n    pass\n",
+    })
+    sel = select_tests(root, ["pkg/plugin.py"])
+    assert sel.run_all
+    assert sel.reasons_all == [
+        "pkg/plugin.py is loaded for every test (-p pkg.plugin in pytest.ini) and changed"
+    ]
+
+
+def test_changed_helper_selects_importers_but_is_not_listed(make_tree):
+    root = make_tree({
+        "pkg/__init__.py": "",
+        "tests/helpers.py": "def make():\n    return 1\n",
+        "tests/test_a.py": "from tests.helpers import make\n",
+    })
+    sel = select_tests(root, ["tests/helpers.py"])
+    assert sel.test_paths == ["tests/test_a.py"]
+
+
+def test_python_files_setting_decides_what_is_a_test(make_tree):
+    root = make_tree({
+        "pytest.ini": "[pytest]\npython_files = check_*.py\n",
+        "pkg/__init__.py": "",
+        "pkg/core.py": "X = 1\n",
+        "tests/check_core.py": "from pkg import core\n",
+        "tests/test_legacy.py": "from pkg import core\n",
+    })
+    sel = select_tests(root, ["pkg/core.py"])
+    assert sel.test_paths == ["tests/check_core.py"]
+    assert list_test_files(root) == ["tests/check_core.py"]
+
+
+def test_unreadable_pytest_config_stays_permissive_and_warns(make_tree):
+    root = make_tree({
+        "pytest.ini": "[pytest]\npython_files = check_*.py\nthis line is not a setting\n",
+        "pkg/__init__.py": "",
+        "pkg/core.py": "X = 1\n",
+        "tests/check_core.py": "from pkg import core\n",
+        "tests/test_legacy.py": "from pkg import core\n",
+    })
+    sel = select_tests(root, ["pkg/core.py"])
+    assert sel.test_paths == ["tests/check_core.py", "tests/test_legacy.py"]
+    assert any("could not read the pytest settings in pytest.ini" in w for w in sel.warnings)
