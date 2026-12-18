@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import glob
+import os
 import sys
 from pathlib import Path
 
@@ -11,11 +12,25 @@ from .flake import load_histories, score, to_json as flake_json, to_table
 from .select import list_test_files, select_tests
 
 
+def _root_relative(path: str, root: Path) -> str:
+    """A --files entry as a posix path relative to --root ("../" when outside it)."""
+    if os.sep == "\\":
+        path = path.replace("\\", "/")
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        return path
+    try:
+        rel = os.path.relpath(candidate.resolve(), root.resolve())
+    except ValueError:  # another drive on Windows
+        return path
+    return rel.replace(os.sep, "/")
+
+
 def _cmd_select(args: argparse.Namespace) -> int:
     root = Path(args.root)
     statuses: dict[str, str] = {}
     if args.files:
-        changed = args.files
+        changed = [_root_relative(f, root) for f in args.files]
     elif args.diff_file:
         pairs = status_from_unified_diff(Path(args.diff_file).read_text(encoding="utf-8"))
         changed = [p for _st, p in pairs]

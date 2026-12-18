@@ -252,6 +252,24 @@ def test_python_files_setting_decides_what_is_a_test(make_tree):
     assert list_test_files(root) == ["tests/check_core.py"]
 
 
+# --- changes outside --root -----------------------------------------------
+
+def test_change_outside_root_widens(tmp_path):
+    sel = select_tests(make_project(tmp_path), ["../web/app.js", "pkg/core.py"])
+    assert sel.run_all
+    assert sel.reasons_all == [
+        "../web/app.js: changed outside --root; impactest cannot tell whether "
+        "tests under the root depend on it"
+    ]
+    assert sel.test_paths == ["tests/test_api.py", "tests/test_core.py"]
+
+
+def test_docs_outside_root_are_ignored(tmp_path):
+    sel = select_tests(make_project(tmp_path), ["../docs/guide.md", "pkg/core.py"])
+    assert not sel.run_all
+    assert sel.ignored == ["../docs/guide.md"]
+
+
 # --- edges are never dropped silently -------------------------------------
 
 def test_test_file_saved_with_a_bom_is_selected(make_tree):

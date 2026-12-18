@@ -30,6 +30,19 @@ All notable changes to this project are documented here. The format follows
     full run;
   - two files with the same module name (`foo.py` and `foo/__init__.py`)
     keep the edges of both.
+- Changed files are detected correctly in more cases:
+  - `--diff-file` reads renames and copies (a rename is a deletion plus an
+    addition, as with git), paths with spaces, and git's quoted paths. A
+    rename used to look like an edit of the new file, and a path with a space
+    was dropped;
+  - with git, `--root` can be a subfolder of the repository (a monorepo
+    project). Paths used to be relative to the repository top, so nothing
+    matched and every run was a full run. A change outside `--root` widens
+    to a full run, except documentation;
+  - files git does not track yet (and does not ignore) count as added, so a
+    new test file is no longer invisible;
+  - a `diff.relative` git setting no longer hides changes;
+  - `--files` accepts absolute paths and Windows backslashes.
 
 ### Changed
 

@@ -219,9 +219,11 @@ def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False
                  statuses: "dict[str, str] | None" = None) -> Selection:
     """Select impacted tests.
 
-    `statuses` optionally maps path -> git status letter (A/M/D/...). Added and
-    deleted paths always widen to the full run: the graph describes the tree
-    after the change, so their pre-change edges are unknowable statically.
+    `changed` holds paths relative to `root`; a path starting with "../" is
+    outside it. `statuses` optionally maps path -> git status letter
+    (A/M/D/...). Added and deleted paths always widen to the full run: the
+    graph describes the tree after the change, so their pre-change edges are
+    unknowable statically.
     """
     root = root.resolve()
     config = read_pytest_config(root)
@@ -243,6 +245,14 @@ def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False
         if rel.startswith("./"):
             rel = rel[2:]  # strip one leading ./, so .github/... keeps its dot
         if not rel:
+            continue
+        if rel == ".." or rel.startswith("../"):
+            kind = _classify(rel)
+            if kind == "doc" or (kind == "noncode" and ignore_noncode):
+                sel.ignored.append(rel)
+            else:
+                sel.widen_to_all(f"{rel}: changed outside --root; impactest cannot tell "
+                                 "whether tests under the root depend on it")
             continue
         st = statuses.get(rel)
         if st == "D":

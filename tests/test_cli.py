@@ -20,6 +20,31 @@ def test_cli_select_list(tmp_path, capsys):
     assert "RUN ALL" not in out
 
 
+def test_cli_files_accepts_absolute_paths(tmp_path, capsys):
+    root = make_project(tmp_path)
+    rc = main(["select", "--root", str(root), "--files", str(root / "pkg" / "core.py")])
+    assert rc == 0
+    assert "tests/test_core.py" in capsys.readouterr().out
+
+
+def test_cli_subfolder_root_selects_with_git(tmp_path, capsys):
+    import subprocess
+    api = tmp_path / "services" / "api"
+    api.mkdir(parents=True)
+    make_project(api)
+    (tmp_path / "README.md").write_text("x\n")
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+        subprocess.run(["git", "-c", "user.email=t@t.t", "-c", "user.name=t", *args],
+                       cwd=tmp_path, check=True, capture_output=True)
+    (api / "pkg" / "core.py").write_text("def f():\n    return 2\n")
+    (tmp_path / "README.md").write_text("y\n")  # a doc outside the root: ignored
+    rc = main(["select", "--root", str(api), "--format", "json"])
+    data = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert data["run_all"] is False
+    assert list(data["tests"]) == ["tests/test_core.py"]
+
+
 def test_cli_select_pytest_format_run_all_prints_nothing(tmp_path, capsys):
     rc = main(["select", "--root", str(make_project(tmp_path)), "--files", "conftest.py", "--format", "pytest"])
     out = capsys.readouterr().out
