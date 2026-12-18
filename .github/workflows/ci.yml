@@ -19,6 +19,8 @@ jobs:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # impactest diffs against the base branch, which must be fetched
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
@@ -37,3 +39,11 @@ jobs:
           test "$out" = "tests/test_cart.py tests/test_pricing.py"
           cd examples/sample_repo
           python -m pytest $out
+      - name: Run the example with impactest run
+        run: |
+          out="$(impactest run --root examples/sample_repo --diff-file examples/change.diff -- -p no:cacheprovider)"
+          echo "$out"
+          echo "$out" | grep -q "2 passed"
+      - name: Run the tests impacted by this pull request (the README recipe)
+        if: github.event_name == 'pull_request'
+        run: impactest run --base "origin/$GITHUB_BASE_REF" --explain -- -q

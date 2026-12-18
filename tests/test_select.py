@@ -252,6 +252,31 @@ def test_python_files_setting_decides_what_is_a_test(make_tree):
     assert list_test_files(root) == ["tests/check_core.py"]
 
 
+def test_impacted_tests_outside_testpaths_are_set_aside(make_tree):
+    root = make_tree({
+        "pytest.ini": "[pytest]\ntestpaths = tests\n",
+        "pkg/__init__.py": "",
+        "pkg/core.py": "X = 1\n",
+        "tests/test_core.py": "from pkg import core\n",
+        "examples/demo/tests/test_demo.py": "from pkg import core\n",
+    })
+    sel = select_tests(root, ["pkg/core.py"])
+    assert sel.test_paths == ["tests/test_core.py"]
+    assert list(sel.outside_testpaths) == ["examples/demo/tests/test_demo.py"]
+    assert list_test_files(root) == ["tests/test_core.py"]
+
+
+def test_testpaths_globs(make_tree):
+    root = make_tree({
+        "pytest.ini": "[pytest]\ntestpaths = services/*/tests\n",
+        "services/api/tests/test_a.py": "",
+        "tools/test_b.py": "",
+    })
+    sel = select_tests(root, ["services/api/tests/test_a.py", "tools/test_b.py"])
+    assert sel.test_paths == ["services/api/tests/test_a.py"]
+    assert list(sel.outside_testpaths) == ["tools/test_b.py"]
+
+
 # --- changes outside --root -----------------------------------------------
 
 def test_change_outside_root_widens(tmp_path):

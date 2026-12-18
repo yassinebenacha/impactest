@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import argparse
 import glob
+import importlib.util
 import os
+import shlex
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,9 +24,10 @@ EXIT_ERROR = 2
 
 EXIT_CODES = """\
 exit codes:
-  0  success
+  0  success (for run: pytest passed, or no test was impacted)
   1  select: no changed files were found
   2  error: invalid arguments, a git failure, or unreadable input
+  run otherwise exits with pytest's own exit code.
 """
 
 
@@ -138,7 +143,67 @@ def _cmd_select(args: argparse.Namespace) -> int:
             print(f"ignored {len(sel.ignored)} doc/non-code file(s)")
         if not sel.run_all and not sel.tests:
             print("no tests impacted")
+        _print_outside_testpaths(sel, args.explain, sys.stdout)
     return EXIT_OK
+
+
+def _print_outside_testpaths(sel: Selection, explain: bool, stream) -> None:
+    if not sel.outside_testpaths:
+        return
+    print(f"left out {len(sel.outside_testpaths)} impacted test file(s) outside "
+          "testpaths (a plain pytest run does not collect them)", file=stream)
+    if explain:
+        for t in sorted(sel.outside_testpaths):
+            print(f"  {t}", file=stream)
+
+
+def _note(message: str) -> None:
+    print(f"impactest: {message}", file=sys.stderr)
+
+
+def _pytest_command() -> list[str]:
+    """How to start pytest: this interpreter's pytest first, then one on PATH."""
+    if importlib.util.find_spec("pytest") is not None:
+        return [sys.executable, "-m", "pytest"]
+    found = shutil.which("pytest")
+    if found:
+        return [found]
+    raise CliError("pytest is not installed in this environment or on PATH")
+
+
+def _cmd_run(args: argparse.Namespace) -> int:
+    sel = _selection(args)
+    targets: list[str] = []
+    if sel is None:
+        # Never pass without testing: no change found usually means a wrong --base.
+        _note("no changed files detected; running the full test suite")
+    elif sel.run_all:
+        _note("running the full test suite:")
+        for reason in sel.reasons_all:
+            _note(f"  reason: {reason}")
+    elif sel.tests:
+        _print_outside_testpaths(sel, args.explain, sys.stderr)
+        _note(f"running {len(sel.tests)} test file(s) impacted by the change:")
+        for t in sel.test_paths:
+            _note(f"  {t}")
+            if args.explain:
+                for reason in sel.tests[t]:
+                    _note(f"      - {reason}")
+        targets = sel.test_paths
+    else:
+        _print_outside_testpaths(sel, args.explain, sys.stderr)
+        _note("no tests are impacted by the change; nothing to run")
+        return EXIT_OK
+    command = _pytest_command() + targets + args.pytest_args
+    _note("$ " + " ".join(shlex.quote(part) for part in command))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        # pytest runs from --root: the selected paths are relative to it, and
+        # with no paths pytest uses the project's testpaths from there.
+        return subprocess.call(command, cwd=Path(args.root).resolve())
+    except OSError as exc:
+        raise CliError(f"could not start pytest: {exc}") from None
 
 
 def _cmd_flake(args: argparse.Namespace) -> int:
@@ -212,6 +277,18 @@ def main(argv: "list[str] | None" = None) -> int:
     s.add_argument("--format", choices=["list", "pytest", "json"], default="list")
     s.set_defaults(func=_cmd_select)
 
+    r = sub.add_parser(
+        "run", help="run pytest on the tests impacted by a change",
+        usage="impactest run [options] [-- pytest arguments]",
+        description="Run pytest on the tests impacted by a change: only those files, the "
+                    "full suite when the change cannot be mapped, or nothing when no test "
+                    "is impacted. pytest runs from --root. When no change is found at all, "
+                    "the full suite runs, so a wrong --base never passes without testing.",
+        epilog=EXIT_CODES, formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    _add_change_options(r)
+    r.set_defaults(func=_cmd_run)
+
     f = sub.add_parser("flake", help="score test flakiness from JUnit XML history",
                        epilog=EXIT_CODES, formatter_class=argparse.RawDescriptionHelpFormatter)
     f.add_argument("xml", nargs="+",
@@ -226,7 +303,13 @@ def main(argv: "list[str] | None" = None) -> int:
                         "never listed")
     f.set_defaults(func=_cmd_flake)
 
+    argv = list(sys.argv[1:] if argv is None else argv)
+    pytest_args: list[str] = []
+    if argv[:1] == ["run"] and "--" in argv:  # everything after -- goes to pytest
+        cut = argv.index("--")
+        argv, pytest_args = argv[:cut], argv[cut + 1:]
     args = parser.parse_args(argv)
+    args.pytest_args = pytest_args
     try:
         return args.func(args)
     except CliError as exc:

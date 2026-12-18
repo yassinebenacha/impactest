@@ -94,6 +94,9 @@ class Selection:
     ignored: list[str] = field(default_factory=list)
     llm_narrowed: bool = False  # the full-run fallback was disabled by --llm-narrow
     warnings: list[str] = field(default_factory=list)  # things the user should know
+    # Impacted tests outside pytest's testpaths: a plain `pytest` does not
+    # collect them, so they are left out of `tests` (rel path -> reasons).
+    outside_testpaths: dict[str, list[str]] = field(default_factory=dict)
 
     def add(self, rel: str, reason: str) -> None:
         bucket = self.tests.setdefault(rel, [])
@@ -118,14 +121,31 @@ class Selection:
             "ignored": self.ignored,
             "llm_narrowed": self.llm_narrowed,
             "warnings": self.warnings,
+            "outside_testpaths": self.outside_testpaths,
         }
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), indent=2)
 
 
+def in_testpaths(rel: str, testpaths: list[str]) -> bool:
+    """Whether a plain `pytest` run looks at `rel`, given the testpaths setting."""
+    if not testpaths:
+        return True
+    parts = rel.split("/")
+    for entry in testpaths:
+        if entry == "":
+            return True
+        if any(ch in entry for ch in "*?["):  # pytest expands testpaths globs
+            if any(fnmatch("/".join(parts[:i]), entry) for i in range(1, len(parts) + 1)):
+                return True
+        elif rel == entry or rel.startswith(entry + "/"):
+            return True
+    return False
+
+
 def list_test_files(root: Path) -> list[str]:
-    """Every file under `root` that pytest collects tests from."""
+    """Every file under `root` that a plain `pytest` run collects tests from."""
     root = root.resolve()
     config = read_pytest_config(root)
     out = []
@@ -133,8 +153,9 @@ def list_test_files(root: Path) -> list[str]:
         rel = p.relative_to(root)
         if set(rel.parts) & SKIP_DIRS:
             continue
-        if is_collectable(rel.as_posix(), config):
-            out.append(rel.as_posix())
+        posix = rel.as_posix()
+        if is_collectable(posix, config) and in_testpaths(posix, config.testpaths):
+            out.append(posix)
     return sorted(out)
 
 
@@ -291,6 +312,10 @@ def select_tests(root: Path, changed: list[str], *, ignore_noncode: bool = False
         )
     if changed_modules:
         _add_impacted(sel, graph, config, changed_modules, module_to_rel)
+
+    for rel in list(sel.tests):
+        if not in_testpaths(rel, config.testpaths):
+            sel.outside_testpaths[rel] = sel.tests.pop(rel)
 
     if sel.unmapped:
         sel.widen_to_all(

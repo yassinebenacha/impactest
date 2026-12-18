@@ -26,6 +26,7 @@ class PytestConfig:
     python_files: "list[str] | None" = field(default_factory=lambda: list(DEFAULT_PYTHON_FILES))
     plugins: list[str] = field(default_factory=list)  # modules loaded with -p in addopts
     pythonpath: list[str] = field(default_factory=list)  # folders pytest puts on sys.path
+    testpaths: list[str] = field(default_factory=list)  # where a plain `pytest` looks; [] = everywhere
     error: "str | None" = None  # why the settings could not be read
 
 
@@ -145,4 +146,5 @@ def _from_values(source: str, values: dict) -> PytestConfig:
         config.python_files = _as_list(values["python_files"])
     config.plugins = _plugins_from_addopts(_as_args(values.get("addopts")))
     config.pythonpath = [_folder(p) for p in _as_list(values.get("pythonpath"))]
+    config.testpaths = [_folder(p) for p in _as_list(values.get("testpaths"))]
     return config

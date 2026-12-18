@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `impactest run [options] [-- pytest arguments]` runs pytest on the tests a
+  change impacts: only those files, the full suite when the change cannot be
+  mapped, or nothing (exit 0) when no test is impacted. It returns pytest's
+  exit code. `--format pytest` cannot tell "run nothing" from "run
+  everything" (both print nothing), so recipes built on it ran the full suite
+  for documentation-only changes. When no change is found at all, `run` runs
+  the full suite, so a CI job with a wrong `--base` never passes untested.
+- CI runs the example through `impactest run`, and on pull requests runs
+  impactest on its own changes with the README recipe.
+
 ### Fixed
 
 - `select` now follows pytest's own dependency channels, so it no longer skips
@@ -92,6 +104,9 @@ All notable changes to this project are documented here. The format follows
   1) instead of falling back to git.
 - `flake --min-runs` must be 1 or more.
 - `--llm-narrow` warnings appear in the JSON `warnings` list too.
+- Impacted tests outside pytest's `testpaths` are left out of the selection,
+  because a plain `pytest` run does not collect them either. They are listed
+  under `outside_testpaths` in the JSON and counted in the list output.
 
 ## [0.1.0] - 2026-12-14
 
