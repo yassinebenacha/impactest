@@ -168,6 +168,95 @@ def test_llm_narrow_disables_fallback_only_with_suggestions(tmp_path, capsys, mo
     assert "tests/test_core.py" in data["tests"]
 
 
+def test_llm_failure_keeps_the_fallback(tmp_path, capsys, monkeypatch):
+    import impactest.llm as llm
+    proj = make_project(tmp_path)
+    (proj / "data.json").write_text("{}")
+
+    def too_many(unmapped, tests):
+        raise RuntimeError("too many files to send whole")
+
+    monkeypatch.setattr(llm, "suggest_tests", too_many)
+    rc = main(["select", "--root", str(proj), "--files", "data.json", "--llm-narrow", "--format", "json"])
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    assert rc == 0
+    assert data["run_all"] is True
+    assert data["llm_narrowed"] is False
+    assert "LLM narrow failed, keeping the full-run fallback: too many files" in captured.err
+
+
+# --- errors and exit codes ---------------------------------------------------
+
+def assert_clean_error(rc, captured, text):
+    assert rc == 2
+    assert f"error: {text}" in captured.err or text in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_missing_diff_file_is_a_clean_error(tmp_path, capsys):
+    rc = main(["select", "--root", str(make_project(tmp_path)), "--diff-file", str(tmp_path / "nope.diff")])
+    assert_clean_error(rc, capsys.readouterr(), "cannot read diff file")
+
+
+def test_diff_file_without_git_headers_is_an_error(tmp_path, capsys):
+    diff = tmp_path / "plain.diff"
+    diff.write_text("--- a.py\n+++ a.py\n@@ -1 +1 @@\n-x\n+y\n")
+    rc = main(["select", "--root", str(make_project(tmp_path)), "--diff-file", str(diff)])
+    assert_clean_error(rc, capsys.readouterr(), "has no 'diff --git' sections")
+
+
+def test_empty_diff_file_means_no_changes(tmp_path, capsys):
+    diff = tmp_path / "empty.diff"
+    diff.write_text("")
+    rc = main(["select", "--root", str(make_project(tmp_path)), "--diff-file", str(diff)])
+    assert rc == 1
+    assert "no changed files detected" in capsys.readouterr().err
+
+
+def test_empty_files_list_means_no_changes(tmp_path, capsys):
+    rc = main(["select", "--root", str(make_project(tmp_path)), "--files"])
+    assert rc == 1
+
+
+def test_outside_a_git_repository_shows_gits_message(tmp_path, capsys):
+    rc = main(["select", "--root", str(make_project(tmp_path))])
+    assert_clean_error(rc, capsys.readouterr(), "not a git repository")
+
+
+def test_root_must_be_a_directory(tmp_path, capsys):
+    rc = main(["select", "--root", str(tmp_path / "missing"), "--files", "a.py"])
+    assert_clean_error(rc, capsys.readouterr(), "is not a directory")
+
+
+def test_change_sources_are_mutually_exclusive(tmp_path, capsys):
+    import pytest
+    with pytest.raises(SystemExit) as exc:
+        main(["select", "--root", str(tmp_path), "--files", "a.py", "--base", "HEAD"])
+    assert exc.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_min_runs_must_be_positive(tmp_path, capsys):
+    import pytest
+    with pytest.raises(SystemExit) as exc:
+        main(["flake", str(tmp_path / "*.xml"), "--min-runs", "0"])
+    assert exc.value.code == 2
+
+
+def test_flake_without_matches_is_a_clean_error(tmp_path, capsys):
+    rc = main(["flake", str(tmp_path / "*.xml")])
+    assert_clean_error(rc, capsys.readouterr(), "no JUnit XML files matched")
+
+
+def test_help_documents_exit_codes(capsys):
+    import pytest
+    with pytest.raises(SystemExit):
+        main(["select", "--help"])
+    out = capsys.readouterr().out
+    assert "exit codes:" in out and "no changed files were found" in out
+
+
 def test_option_like_base_is_rejected(tmp_path, capsys):
     proj = make_project(tmp_path)
     import subprocess

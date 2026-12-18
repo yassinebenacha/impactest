@@ -7,11 +7,27 @@ import os
 import sys
 from pathlib import Path
 
-from .diff import status_from_git, status_from_unified_diff
+from . import __version__
+from .diff import GitError, status_from_git, status_from_unified_diff
 from .flake import load_histories, quarantine, score, to_json as flake_json, to_node_id, to_table
+from .select import Selection, list_test_files, select_tests
 
 __all__ = ["main", "to_node_id"]  # to_node_id lives in flake.py; kept importable here
-from .select import list_test_files, select_tests
+
+EXIT_OK = 0
+EXIT_NO_CHANGES = 1
+EXIT_ERROR = 2
+
+EXIT_CODES = """\
+exit codes:
+  0  success
+  1  select: no changed files were found
+  2  error: invalid arguments, a git failure, or unreadable input
+"""
+
+
+class CliError(Exception):
+    """A problem to report to the user: printed as 'error: ...', exit code 2."""
 
 
 def _root_relative(path: str, root: Path) -> str:
@@ -28,59 +44,76 @@ def _root_relative(path: str, root: Path) -> str:
     return rel.replace(os.sep, "/")
 
 
-def _cmd_select(args: argparse.Namespace) -> int:
-    root = Path(args.root)
-    statuses: dict[str, str] = {}
-    if args.files:
-        changed = [_root_relative(f, root) for f in args.files]
-    elif args.diff_file:
-        pairs = status_from_unified_diff(Path(args.diff_file).read_text(encoding="utf-8"))
-        changed = [p for _st, p in pairs]
-        statuses = {p: st for st, p in pairs}
+def _read_changes(args: argparse.Namespace, root: Path) -> "tuple[list[str], dict[str, str]]":
+    """Changed paths (relative to root) and their git status letters, if known."""
+    if args.files is not None:
+        return [_root_relative(f, root) for f in args.files], {}
+    if args.diff_file:
+        try:
+            text = Path(args.diff_file).read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise CliError(f"cannot read diff file {args.diff_file}: {exc.strerror or exc}") from None
+        pairs = status_from_unified_diff(text)
+        if not pairs and text.strip():
+            raise CliError(f"{args.diff_file} has no 'diff --git' sections; impactest reads "
+                           "git-style diffs, such as the output of 'git diff'")
     else:
         try:
-            pairs = status_from_git(root, args.base)
-        except Exception as exc:
-            print(f"error: could not get changed files from git: {exc}", file=sys.stderr)
-            return 2
-        changed = [p for _st, p in pairs]
-        statuses = {p: st for st, p in pairs}
+            pairs = status_from_git(root, args.base or "HEAD")
+        except (GitError, ValueError) as exc:
+            raise CliError(f"could not get changed files from git: {exc}") from None
+    return [p for _status, p in pairs], {p: status for status, p in pairs}
+
+
+def _llm_narrow(sel: Selection, root: Path) -> None:
+    """Let the LLM map unmapped changes, when they alone caused the full run."""
+    if not (sel.run_all and sel.unmapped
+            and all(r.startswith("unmapped changes") for r in sel.reasons_all)):
+        return
+    try:
+        from .llm import suggest_tests
+
+        extra = suggest_tests(sel.unmapped, list_test_files(root))
+    except Exception as exc:  # never let the LLM break the safe fallback
+        sel.warnings.append(f"LLM narrow failed, keeping the full-run fallback: {exc}")
+        return
+    if not extra:
+        # Nothing usable came back: keep the safe fallback rather than
+        # reporting an empty selection that a JSON consumer would obey.
+        sel.warnings.append("the model suggested no tests for the unmapped changes; "
+                            "keeping the full-run fallback")
+        return
+    for t in extra:
+        sel.add(t, "suggested by LLM for unmapped changes (heuristic)")
+    sel.run_all = False
+    sel.llm_narrowed = True
+    sel.reasons_all = [
+        "LLM narrow mode: unmapped changes were mapped heuristically; "
+        "the full-suite fallback was disabled by --llm-narrow"
+    ]
+
+
+def _selection(args: argparse.Namespace) -> "Selection | None":
+    """The selection for the change the arguments describe; None if nothing changed."""
+    root = Path(args.root)
+    if not root.is_dir():
+        raise CliError(f"--root {args.root} is not a directory")
+    changed, statuses = _read_changes(args, root)
     if not changed:
-        print("no changed files detected", file=sys.stderr)
-        return 1
-
+        return None
     sel = select_tests(root, changed, ignore_noncode=args.ignore_noncode, statuses=statuses)
-
-    if args.llm_narrow and sel.run_all and sel.unmapped and not any(
-        not r.startswith("unmapped changes") for r in sel.reasons_all
-    ):
-        # The full run was caused ONLY by unmapped files: let the LLM try to map them.
-        try:
-            from .llm import suggest_tests
-
-            extra = suggest_tests(sel.unmapped, list_test_files(root))
-            if not extra:
-                # Nothing usable came back: keep the safe fallback rather than
-                # reporting an empty selection that a JSON consumer would obey.
-                print(
-                    "warning: the model suggested no tests for the unmapped changes; "
-                    "keeping the full-run fallback",
-                    file=sys.stderr,
-                )
-            else:
-                for t in extra:
-                    sel.add(t, "suggested by LLM for unmapped changes (heuristic)")
-                sel.run_all = False
-                sel.llm_narrowed = True
-                sel.reasons_all = [
-                    "LLM narrow mode: unmapped changes were mapped heuristically; "
-                    "the full-suite fallback was disabled by --llm-narrow"
-                ]
-        except Exception as exc:  # never let the LLM break the safe fallback
-            print(f"warning: LLM narrow failed, keeping full-run fallback: {exc}", file=sys.stderr)
-
+    if args.llm_narrow:
+        _llm_narrow(sel, root)
     for warning in sel.warnings:
         print(f"warning: {warning}", file=sys.stderr)
+    return sel
+
+
+def _cmd_select(args: argparse.Namespace) -> int:
+    sel = _selection(args)
+    if sel is None:
+        print("no changed files detected", file=sys.stderr)
+        return EXIT_NO_CHANGES
 
     if args.format == "json":
         print(sel.to_json())
@@ -105,7 +138,7 @@ def _cmd_select(args: argparse.Namespace) -> int:
             print(f"ignored {len(sel.ignored)} doc/non-code file(s)")
         if not sel.run_all and not sel.tests:
             print("no tests impacted")
-    return 0
+    return EXIT_OK
 
 
 def _cmd_flake(args: argparse.Namespace) -> int:
@@ -116,16 +149,14 @@ def _cmd_flake(args: argparse.Namespace) -> int:
             matches = [pattern]
         paths.extend(Path(m) for m in matches)
     if not paths:
-        print("error: no JUnit XML files matched", file=sys.stderr)
-        return 2
+        raise CliError("no JUnit XML files matched")
     messages: list[str] = []
     hist = load_histories(paths, messages)
     for message in messages:
         print(f"warning: {message}", file=sys.stderr)
     skipped = sum(1 for m in messages if m.startswith("skipped "))
     if skipped and skipped == len({p.resolve() for p in paths}):
-        print("error: none of the JUnit XML files could be read", file=sys.stderr)
-        return 2
+        raise CliError("none of the JUnit XML files could be read")
     rows = score(hist, min_runs=args.min_runs)
     if args.quarantine:
         # stdout carries node ids only, so it can be piped into --deselect.
@@ -137,40 +168,57 @@ def _cmd_flake(args: argparse.Namespace) -> int:
                   "check it is not a new regression", file=sys.stderr)
         if not nodeids:
             print("note: no flaky tests to quarantine", file=sys.stderr)
-        return 0
+        return EXIT_OK
     print(flake_json(rows) if args.json else to_table(rows))
-    return 0
+    return EXIT_OK
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be 1 or more")
+    return number
+
+
+def _add_change_options(p: argparse.ArgumentParser) -> None:
+    """Options that describe the change and how to map it (select and run)."""
+    p.add_argument("--root", default=".", help="project root (default: .)")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--base", help="git ref to diff the working tree against (default: HEAD)")
+    source.add_argument("--diff-file", help="read a git-style unified diff instead of running git")
+    source.add_argument("--files", nargs="*", help="explicit list of changed files")
+    p.add_argument("--explain", action="store_true", help="show why each test was selected")
+    p.add_argument("--ignore-noncode", action="store_true",
+                   help="do not widen to a full run for unmapped data/config changes "
+                        "(can skip affected tests)")
+    p.add_argument("--llm-narrow", action="store_true",
+                   help="let an LLM map otherwise-unmapped changes to tests instead of "
+                        "running everything (heuristic; needs IMPACTEST_LLM_API_KEY)")
 
 
 def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(
         prog="impactest",
         description="Impact-based test selection and flaky-test detection for Python CI.",
+        epilog=EXIT_CODES,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--version", action="version",
-                        version=f"%(prog)s {__import__('impactest').__version__}")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    s = sub.add_parser("select", help="select tests impacted by a change")
-    s.add_argument("--root", default=".", help="repository root (default: .)")
-    s.add_argument("--base", default="HEAD", help="git ref to diff against (default: HEAD)")
-    s.add_argument("--diff-file", help="read a unified diff file instead of running git")
-    s.add_argument("--files", nargs="*", help="explicit list of changed files")
+    s = sub.add_parser("select", help="select tests impacted by a change",
+                       epilog=EXIT_CODES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    _add_change_options(s)
     s.add_argument("--format", choices=["list", "pytest", "json"], default="list")
-    s.add_argument("--explain", action="store_true", help="show why each test was selected")
-    s.add_argument("--ignore-noncode", action="store_true",
-                   help="do not widen to a full run for unmapped data/config changes")
-    s.add_argument("--llm-narrow", action="store_true",
-                   help="let an LLM map otherwise-unmapped changes to tests instead of "
-                        "running everything (heuristic; needs IMPACTEST_LLM_API_KEY)")
     s.set_defaults(func=_cmd_select)
 
-    f = sub.add_parser("flake", help="score test flakiness from JUnit XML history")
+    f = sub.add_parser("flake", help="score test flakiness from JUnit XML history",
+                       epilog=EXIT_CODES, formatter_class=argparse.RawDescriptionHelpFormatter)
     f.add_argument("xml", nargs="+",
                    help="JUnit XML files or glob patterns, one file per run; runs are "
                         "ordered by the report timestamp, then file modification time")
     f.add_argument("--json", action="store_true", help="emit JSON instead of a table")
-    f.add_argument("--min-runs", type=int, default=2,
+    f.add_argument("--min-runs", type=_positive_int, default=2,
                    help="minimum runs before classifying (default: 2)")
     f.add_argument("--quarantine", action="store_true",
                    help="print pytest node ids of flaky tests, one per line, for use "
@@ -179,7 +227,11 @@ def main(argv: "list[str] | None" = None) -> int:
     f.set_defaults(func=_cmd_flake)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except CliError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":

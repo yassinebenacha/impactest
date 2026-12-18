@@ -53,6 +53,14 @@ All notable changes to this project are documented here. The format follows
 - `--quarantine` builds valid node ids for nested test classes
   (`tests/test_api.py::TestA::TestB::test_x`) and writes its notes to stderr,
   so stdout can be piped into `--deselect`.
+- Bad input gives a one-line `error:` message and exit code 2, never a
+  traceback: a missing or unreadable `--diff-file`, a diff with no
+  `diff --git` sections, a `--root` that is not a directory. git errors
+  include git's own message.
+- `--llm-narrow` no longer sends the model a truncated list. With more than
+  100 unmapped changes or 500 test files it keeps the full-run fallback and
+  says why. It used to cut both lists at 100 entries and still disable the
+  fallback.
 
 ### Changed
 
@@ -77,6 +85,13 @@ All notable changes to this project are documented here. The format follows
 - `flake` reads retries recorded inside a `<testcase>` (`flakyFailure`,
   `rerunFailure` and similar elements) as attempts of that run, and notes
   when reports have no timestamp.
+- Exit codes are documented in `--help`: 0 success, 1 `select` found no
+  changed files, 2 error.
+- `--files`, `--diff-file` and `--base` cannot be combined; one used to be
+  silently ignored. `--files` with no paths means "no changed files" (exit
+  1) instead of falling back to git.
+- `flake --min-runs` must be 1 or more.
+- `--llm-narrow` warnings appear in the JSON `warnings` list too.
 
 ## [0.1.0] - 2026-12-14
 

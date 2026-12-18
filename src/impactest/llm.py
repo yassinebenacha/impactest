@@ -8,7 +8,9 @@ Configured purely through environment variables - no keys in code or config:
   IMPACTEST_LLM_MODEL     (default gpt-4o-mini)
 
 Design rule: the LLM output is validated against the real test list and can
-only ADD tests. It is never trusted to remove them.
+only ADD tests. It is never trusted to remove them. When the lists are too
+long to send whole, it refuses instead of showing the model part of them, so
+the caller keeps the full-run fallback.
 """
 from __future__ import annotations
 
@@ -16,7 +18,8 @@ import json
 import os
 import urllib.request
 
-MAX_FILES_IN_PROMPT = 100
+MAX_UNMAPPED_IN_PROMPT = 100
+MAX_TESTS_IN_PROMPT = 500
 
 
 def _extract_json(text: str) -> dict:
@@ -38,13 +41,19 @@ def suggest_tests(changed_unmapped: list[str], all_tests: list[str]) -> list[str
         raise RuntimeError("IMPACTEST_LLM_API_KEY is not set")
     base = os.environ.get("IMPACTEST_LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
     model = os.environ.get("IMPACTEST_LLM_MODEL", "gpt-4o-mini")
+    if len(changed_unmapped) > MAX_UNMAPPED_IN_PROMPT or len(all_tests) > MAX_TESTS_IN_PROMPT:
+        raise RuntimeError(
+            f"too many files to send whole ({len(changed_unmapped)} unmapped changes, "
+            f"{len(all_tests)} test files; the limits are {MAX_UNMAPPED_IN_PROMPT} and "
+            f"{MAX_TESTS_IN_PROMPT}), and a partial list would hide tests from the model"
+        )
 
     prompt = (
         "You select which tests to run for a code change.\n"
         "Static import analysis could not map these changed files to tests:\n"
-        + "\n".join(f"- {c}" for c in changed_unmapped[:MAX_FILES_IN_PROMPT])
+        + "\n".join(f"- {c}" for c in changed_unmapped)
         + "\n\nAvailable test files in the repository:\n"
-        + "\n".join(f"- {t}" for t in all_tests[:MAX_FILES_IN_PROMPT])
+        + "\n".join(f"- {t}" for t in all_tests)
         + "\n\nReturn JSON only, no prose:\n"
         '{"tests": ["paths from the available list that could plausibly be affected"]}\n'
         "Rules: only use paths from the available list; when unsure, include the "
