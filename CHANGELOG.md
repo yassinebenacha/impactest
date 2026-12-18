@@ -43,6 +43,16 @@ All notable changes to this project are documented here. The format follows
     new test file is no longer invisible;
   - a `diff.relative` git setting no longer hides changes;
   - `--files` accepts absolute paths and Windows backslashes.
+- `flake` no longer calls a regression flaky. A test that passed and then
+  kept failing was classified `flaky`, and `--quarantine` offered it for
+  `--deselect`, which hid a real failure. Such tests are now `failing`, and
+  `--quarantine` never lists a test whose latest run failed.
+- `flake` skips a JUnit XML file it cannot parse (for example one truncated
+  by a killed CI job) with a warning, instead of crashing.
+- `flake` counts a report passed twice (a glob plus an explicit path) once.
+- `--quarantine` builds valid node ids for nested test classes
+  (`tests/test_api.py::TestA::TestB::test_x`) and writes its notes to stderr,
+  so stdout can be piped into `--deselect`.
 
 ### Changed
 
@@ -54,6 +64,19 @@ All notable changes to this project are documented here. The format follows
   `pyproject.toml`, `tox.ini` or `setup.cfg`). If it cannot read it, it warns
   and treats every file that looks like test code as a test.
 - `--format json` output has a `warnings` list; warnings also go to stderr.
+- `flake` classifies from evidence. `flaky` needs a retry that disagreed
+  inside one run, or a failure that recovered (a pass before and after it).
+  The new `failing` label marks tests failing in the latest runs. A test that
+  failed early and has passed since is `stable`.
+- `flake_score` is now the share of runs with evidence of flakiness, from 0
+  to 1. It used to be transitions / (runs - 1), which scored two runs (pass,
+  fail) 1.0 and could exceed 1.
+- `flake` rows carry the evidence: `retry_flips`, `recoveries`,
+  `failing_streak` and `last`. The table has a `last` column. Rows are
+  sorted by label (flaky first), then score.
+- `flake` reads retries recorded inside a `<testcase>` (`flakyFailure`,
+  `rerunFailure` and similar elements) as attempts of that run, and notes
+  when reports have no timestamp.
 
 ## [0.1.0] - 2026-12-14
 

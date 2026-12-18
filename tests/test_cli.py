@@ -60,15 +60,55 @@ def test_cli_select_json(tmp_path, capsys):
     assert "tests/test_core.py" in data["tests"]
 
 
+def write_reports(tmp_path, statuses, name="tests.test_a::test_x"):
+    cls, test = name.split("::")
+    for i, status in enumerate(statuses):
+        body = "<failure>x</failure>" if status == "fail" else ""
+        (tmp_path / f"r{i}.xml").write_text(
+            f'<testsuite timestamp="2026-01-0{i + 1}T00:00:00">'
+            f'<testcase classname="{cls}" name="{test}">{body}</testcase></testsuite>')
+
+
 def test_cli_flake(tmp_path, capsys):
-    (tmp_path / "r1.xml").write_text(
-        '<testsuite><testcase classname="t" name="a"/></testsuite>')
-    (tmp_path / "r2.xml").write_text(
-        '<testsuite><testcase classname="t" name="a"><failure>x</failure></testcase></testsuite>')
+    write_reports(tmp_path, ["pass", "fail", "pass"])
     rc = main(["flake", str(tmp_path / "*.xml")])
     out = capsys.readouterr().out
     assert rc == 0
     assert "flaky" in out
+
+
+def test_cli_flake_quarantine_keeps_stdout_clean(tmp_path, capsys):
+    write_reports(tmp_path, ["pass", "fail", "pass"])
+    rc = main(["flake", str(tmp_path / "*.xml"), "--quarantine"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out == "tests/test_a.py::test_x\n"
+
+
+def test_cli_flake_quarantine_skips_regressions(tmp_path, capsys):
+    write_reports(tmp_path, ["pass"] * 5 + ["fail"] * 3)
+    rc = main(["flake", str(tmp_path / "*.xml"), "--quarantine"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out == ""  # nothing a --deselect pipe could pick up
+    assert "no flaky tests to quarantine" in captured.err
+
+
+def test_cli_flake_skips_broken_reports(tmp_path, capsys):
+    write_reports(tmp_path, ["pass", "fail", "pass"])
+    (tmp_path / "r9.xml").write_text("<testsuite><testcase")
+    rc = main(["flake", str(tmp_path / "*.xml")])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "warning: skipped" in captured.err
+    assert "flaky" in captured.out
+
+
+def test_cli_flake_fails_when_no_report_is_readable(tmp_path, capsys):
+    (tmp_path / "r1.xml").write_text("<testsuite><testcase")
+    rc = main(["flake", str(tmp_path / "*.xml")])
+    assert rc == 2
+    assert "none of the JUnit XML files could be read" in capsys.readouterr().err
 
 
 def test_to_node_id():
@@ -78,6 +118,9 @@ def test_to_node_id():
     # class-based JUnit keys: the class belongs after the module path
     assert to_node_id("tests.test_api.TestFoo::test_bar") == "tests/test_api.py::TestFoo::test_bar"
     assert to_node_id("tests.test_api.TestFoo::test_bar[param]") == "tests/test_api.py::TestFoo::test_bar[param]"
+    # nested classes are separate node id segments
+    assert to_node_id("tests.test_api.TestA.TestB::test_x") == "tests/test_api.py::TestA::TestB::test_x"
+    assert to_node_id("TestNoModule::test_x") == "TestNoModule::test_x"
 
 
 def test_cli_git_path_uses_statuses(tmp_path, capsys):

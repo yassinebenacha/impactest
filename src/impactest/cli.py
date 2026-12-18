@@ -8,7 +8,9 @@ import sys
 from pathlib import Path
 
 from .diff import status_from_git, status_from_unified_diff
-from .flake import load_histories, score, to_json as flake_json, to_table
+from .flake import load_histories, quarantine, score, to_json as flake_json, to_node_id, to_table
+
+__all__ = ["main", "to_node_id"]  # to_node_id lives in flake.py; kept importable here
 from .select import list_test_files, select_tests
 
 
@@ -110,42 +112,34 @@ def _cmd_flake(args: argparse.Namespace) -> int:
     paths: list[Path] = []
     for pattern in args.xml:
         matches = glob.glob(pattern, recursive=True)
+        if not matches and os.path.isfile(pattern):  # a name glob reads as a pattern
+            matches = [pattern]
         paths.extend(Path(m) for m in matches)
     if not paths:
         print("error: no JUnit XML files matched", file=sys.stderr)
         return 2
-    rows = score(load_histories(paths), min_runs=args.min_runs)
+    messages: list[str] = []
+    hist = load_histories(paths, messages)
+    for message in messages:
+        print(f"warning: {message}", file=sys.stderr)
+    skipped = sum(1 for m in messages if m.startswith("skipped "))
+    if skipped and skipped == len({p.resolve() for p in paths}):
+        print("error: none of the JUnit XML files could be read", file=sys.stderr)
+        return 2
+    rows = score(hist, min_runs=args.min_runs)
     if args.quarantine:
-        nodeids = [to_node_id(r["test"]) for r in rows if r["classification"] == "flaky"]
+        # stdout carries node ids only, so it can be piped into --deselect.
+        nodeids, held = quarantine(rows)
         for n in nodeids:
             print(n)
+        for n in held:
+            print(f"note: not quarantining {n}: flaky, but its latest run failed; "
+                  "check it is not a new regression", file=sys.stderr)
         if not nodeids:
-            print("# no flaky tests to quarantine")
+            print("note: no flaky tests to quarantine", file=sys.stderr)
         return 0
     print(flake_json(rows) if args.json else to_table(rows))
     return 0
-
-
-def to_node_id(test_key: str) -> str:
-    """Best-effort JUnit 'classname::name' -> pytest node id.
-
-    Class-based keys (tests.test_api.TestFoo::test_bar) become
-    tests/test_api.py::TestFoo::test_bar; plain function keys become
-    tests/test_api.py::test_bar. Class segments are detected by an
-    uppercase first letter, matching pytest's naming convention.
-    """
-    if "::" not in test_key:
-        return test_key
-    classname, name = test_key.rsplit("::", 1)
-    parts = classname.split(".")
-    for i, part in enumerate(parts):
-        if part[:1].isupper():
-            module = ".".join(parts[:i])
-            cls = ".".join(parts[i:])
-            path = module.replace(".", "/") + ".py"
-            return f"{path}::{cls}::{name}"
-    path = classname.replace(".", "/") + ".py"
-    return f"{path}::{name}"
 
 
 def main(argv: "list[str] | None" = None) -> int:
@@ -172,13 +166,16 @@ def main(argv: "list[str] | None" = None) -> int:
     s.set_defaults(func=_cmd_select)
 
     f = sub.add_parser("flake", help="score test flakiness from JUnit XML history")
-    f.add_argument("xml", nargs="+", help="JUnit XML files or glob patterns, oldest..newest by mtime")
+    f.add_argument("xml", nargs="+",
+                   help="JUnit XML files or glob patterns, one file per run; runs are "
+                        "ordered by the report timestamp, then file modification time")
     f.add_argument("--json", action="store_true", help="emit JSON instead of a table")
     f.add_argument("--min-runs", type=int, default=2,
                    help="minimum runs before classifying (default: 2)")
     f.add_argument("--quarantine", action="store_true",
-                   help="print pytest node ids of flaky tests, one per line, "
-                        "for use with 'pytest --deselect'")
+                   help="print pytest node ids of flaky tests, one per line, for use "
+                        "with 'pytest --deselect'; tests whose latest run failed are "
+                        "never listed")
     f.set_defaults(func=_cmd_flake)
 
     args = parser.parse_args(argv)
