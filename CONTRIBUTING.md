@@ -20,9 +20,12 @@ pip install -e ".[test]"
 ```bash
 pytest
 impactest select --root examples/sample_repo --diff-file examples/change.diff --explain
+impactest run --root examples/sample_repo --diff-file examples/change.diff
 ```
 
-CI runs the same two steps on Python 3.9 to 3.13 for every pull request.
+CI runs these checks on Python 3.9 to 3.13 for every push to `main` and every
+pull request. On a pull request it also runs `impactest run` on the pull
+request's own changes, as the README recipe does.
 
 ## Ground rules
 

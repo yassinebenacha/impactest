@@ -39,12 +39,18 @@ attributed; usernames omitted here, follow the links for the originals.
 - Sharding (splitting the full suite N ways) still runs every test; it
   parallelizes, it does not select. Example write-up:
   https://www.reddit.com/r/devops/comments/ugzb2a/how_we_sharded_our_test_suite_for_10x_faster_runs/
-- Commercial SaaS (Launchable, etc.) does predictive selection but is closed,
-  hosted, and priced per seat. Nothing hackable to self-host.
+- Commercial SaaS (Launchable, etc.) does predictive selection but is closed
+  and hosted.
+- Open-source pytest plugins exist, with other trade-offs.
+  [pytest-testmon](https://github.com/tarpas/pytest-testmon) selects from a
+  dependency database (`.testmondata`) built by running the tests, so it needs
+  a first run and that file before it can select.
+  [pytest-picked](https://github.com/anapaulagomes/pytest-picked) runs the
+  test files changed in git; it does not map source changes to tests.
 - Flaky-test quarantine is usually manual: people add retries or delete tests.
 
 ## Gap
 
 An open, local, transparent tool that (a) selects impacted tests from a diff
-with a safety-first fallback and (b) scores flakiness from the JUnit XML that
-CI already produces. That is impactest.
+statically, with no prior run and a safety-first fallback, and (b) scores
+flakiness from the JUnit XML that CI already produces. That is impactest.

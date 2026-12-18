@@ -25,4 +25,16 @@ Both reviewers independently flagged the same five weaknesses. What we did:
   anything missing from the graph widens to a full run. Parsing `git diff
   --name-status` for finer-grained reasons is on the roadmap.
 
-New tests cover every applied fix: 28 tests pass.
+New tests cover every applied fix: 28 tests passed at the time of the review.
+
+## Since the review
+
+- Diff file-status awareness has shipped. impactest reads the status of each
+  changed file from git (`--name-status`) or from `--diff-file`, and added,
+  deleted and renamed files widen to a full run with their own reason.
+- A file that cannot be parsed is now also treated as depending on
+  everything: the tests that use it are selected for every change, with a
+  warning.
+- Dynamic imports are still only mitigated. See the README's limitations.
+
+See [CHANGELOG.md](../CHANGELOG.md) for everything that changed later.

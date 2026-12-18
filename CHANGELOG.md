@@ -110,6 +110,10 @@ All notable changes to this project are documented here. The format follows
 - Impacted tests outside pytest's `testpaths` are left out of the selection,
   because a plain `pytest` run does not collect them either. They are listed
   under `outside_testpaths` in the JSON and counted in the list output.
+- The README documents `run`, the safety model as it now works, the `flake`
+  labels and score, exit codes and known limitations, and compares impactest
+  with pytest-testmon and pytest-picked. Its CI recipe uses `impactest run`
+  and `fetch-depth: 0`.
 
 ## [0.1.0] - 2026-12-14
 
