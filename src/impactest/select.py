@@ -23,8 +23,8 @@ from .graph import ImportGraph, build_graph
 from .pytestconfig import PytestConfig, read_pytest_config
 
 CONFIG_NAMES = {
-    "conftest.py", "pytest.ini", "tox.ini", "noxfile.py",
-    "setup.cfg", "pyproject.toml", "setup.py",
+    "conftest.py", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml",
+    "tox.ini", "noxfile.py", "setup.cfg", "pyproject.toml", "setup.py",
 }
 CONFIG_PREFIXES = ("requirements", ".pre-commit-config")
 DOC_SUFFIXES = {".md", ".rst", ".adoc"}

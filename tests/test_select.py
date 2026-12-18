@@ -1,3 +1,5 @@
+import pytest
+
 from impactest.select import list_test_files, select_tests
 
 
@@ -84,6 +86,14 @@ def test_data_change_widens_to_full_run(tmp_path):
 def test_ignore_noncode_flag(tmp_path):
     sel = select_tests(make_project(tmp_path), ["fixtures/data.sql"], ignore_noncode=True)
     assert not sel.run_all
+
+
+@pytest.mark.parametrize("name", ["pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml"])
+def test_every_pytest_config_file_is_configuration(tmp_path, name):
+    # --ignore-noncode skips data files, never the pytest settings
+    sel = select_tests(make_project(tmp_path), [name], ignore_noncode=True)
+    assert sel.run_all
+    assert sel.reasons_all == [f"{name}: test configuration changed"]
 
 
 def test_new_file_widens_to_full_run(tmp_path):

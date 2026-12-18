@@ -81,8 +81,11 @@ All notable changes to this project are documented here. The format follows
   `__init__.py` and helpers such as `tests/helpers.py` are no longer printed as
   test paths, but changing them still selects the tests that use them.
 - impactest reads the pytest settings file in `--root` (`pytest.ini`,
-  `pyproject.toml`, `tox.ini` or `setup.cfg`). If it cannot read it, it warns
-  and treats every file that looks like test code as a test.
+  `.pytest.ini`, `pytest.toml`, `.pytest.toml`, `pyproject.toml`, `tox.ini` or
+  `setup.cfg`, in pytest's order). If it cannot read it, it warns and treats
+  every file that looks like test code as a test. A change to any of these
+  files is a test configuration change and widens to a full run, even with
+  `--ignore-noncode`.
 - `--format json` output has a `warnings` list; warnings also go to stderr.
 - `flake` classifies from evidence. `flaky` needs a retry that disagreed
   inside one run, or a failure that recovered (a pass before and after it).
